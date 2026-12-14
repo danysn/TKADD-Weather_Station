@@ -22,6 +22,7 @@ static SemaphoreHandle_t s_mutex = NULL;
 
 static env_sample_t s_latest_filt = {0};
 static analysis_derived_t s_latest_derived = {0};
+static battery_status_t s_latest_bat = {0};
 static bool s_has_data = false;
 
 static hist_point_t s_hist[CONFIG_TKADD_WEB_HISTORY_LEN];
@@ -54,6 +55,17 @@ void communicate_webserver_update(const env_sample_t *filt,
     }
 }
 
+void communicate_webserver_update_battery(const battery_status_t *bat)
+{
+    if (bat == NULL || s_mutex == NULL) {
+        return;
+    }
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        s_latest_bat = *bat;
+        xSemaphoreGive(s_mutex);
+    }
+}
+
 static esp_err_t index_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
@@ -65,12 +77,14 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
 {
     env_sample_t filt = {0};
     analysis_derived_t derived = {0};
+    battery_status_t bat = {0};
     hist_point_t hist_copy[CONFIG_TKADD_WEB_HISTORY_LEN];
     size_t count = 0;
     bool has_data = false;
 
     if (s_mutex != NULL && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         has_data = s_has_data;
+        bat = s_latest_bat;
         if (has_data) {
             filt = s_latest_filt;
             derived = s_latest_derived;
@@ -91,12 +105,12 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "{\"seq\":0,\"history\":[]}");
     }
 
-    char chunk[256];
+    char chunk[320];
     int len = snprintf(
         chunk, sizeof(chunk),
         "{\"id\":\"%s\",\"seq\":%u,\"t\":%.2f,\"rh\":%.2f,\"p\":%.2f,"
         "\"dew\":%.2f,\"ah\":%.2f,\"alt\":%.1f,\"trend\":\"%s\","
-        "\"ev\":%d,\"err\":%d,\"rssi\":%d,\"history\":[",
+        "\"ev\":%d,\"err\":%d,\"rssi\":%d,\"vbat_mv\":%u,\"soc\":%u,\"bat_low\":%d,\"bat_valid\":%d,\"history\":[",
         CONFIG_TKADD_DEVICE_ID,
         filt.seq,
         filt.temp_c_x100 / 100.0,
@@ -108,7 +122,11 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
         analysis_trend_str(derived.trend_3h),
         (filt.flags & ENV_FLAG_EVENT) ? 1 : 0,
         (filt.flags & ENV_FLAG_ERROR) ? 1 : 0,
-        communicate_wifi_get_rssi());
+        communicate_wifi_get_rssi(),
+        bat.vbat_mv,
+        bat.soc_pct,
+        bat.is_low ? 1 : 0,
+        bat.valid ? 1 : 0);
     if (len < 0 || httpd_resp_send_chunk(req, chunk, len) != ESP_OK) {
         return ESP_FAIL;
     }

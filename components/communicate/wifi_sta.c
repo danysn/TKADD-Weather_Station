@@ -14,6 +14,8 @@ static const char *TAG = "wifi_sta";
 static esp_netif_t *s_sta_netif = NULL;
 static bool s_connected = false;
 static char s_ip_str[16] = "0.0.0.0";
+static uint32_t s_disconnect_count = 0;
+static int s_last_disconnect_reason = -1;
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
@@ -29,8 +31,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
         s_connected = false;
+        s_disconnect_count++;
+        s_last_disconnect_reason = disc ? (int)disc->reason : -1;
         snprintf(s_ip_str, sizeof(s_ip_str), "0.0.0.0");
-        ESP_LOGW(TAG, "Wi-Fi disconnected (reason=%d), retrying...", disc ? disc->reason : -1);
+        ESP_LOGW(TAG, "Wi-Fi disconnected (count=%lu, reason=%d), retrying...",
+                 (unsigned long)s_disconnect_count, s_last_disconnect_reason);
         esp_wifi_connect();
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
@@ -110,4 +115,14 @@ void communicate_wifi_get_ip(char *buf, size_t buf_len)
     }
     strncpy(buf, s_ip_str, buf_len - 1);
     buf[buf_len - 1] = '\0';
+}
+
+uint32_t communicate_wifi_get_disconnect_count(void)
+{
+    return s_disconnect_count;
+}
+
+int communicate_wifi_get_last_disconnect_reason(void)
+{
+    return s_last_disconnect_reason;
 }

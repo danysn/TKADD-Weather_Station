@@ -118,7 +118,7 @@
    - Viết script Python trong tools/analysis/ để tính độ lệch chuẩn, **PSD/FFT**, **Allan deviation**; dùng kết quả này để chốt tham số tối ưu cho oversampling BMP280, bộ lọc IIR và α của EMA.  
 2. **Đo & ước tính năng lượng (docs/power.md):**  
    - Đo dòng ngủ (µA) bằng **phương pháp xả tụ 470 µF \+ đồng hồ Aneng M118A** (có hiệu chuẩn qua tải điện trở biết trước).  
-   - Đo chính xác thời gian từng pha thức (boot, đo, xử lý, BLE/Wi-Fi, tắt) trực tiếp bằng esp\_timer trên firmware; kết hợp dòng tiêu thụ tham chiếu từ datasheet ESP32-C3/AHT20/BMP280 để tính I\_tb và ước tính tuổi thọ cho pin Li-Po 3.7V và CR2032.  
+   - Đo chính xác thời gian từng pha thức (boot, đo, xử lý, BLE/Wi-Fi, tắt) trực tiếp bằng esp\_timer trên firmware; kết hợp dòng tiêu thụ tham chiếu từ datasheet ESP32-C3/AHT20/BMP280 để tính I\_tb và ước tính tuổi thọ cho pin Li-Po 3.7V.
    - Ghi chú minh bạch từng con số trong docs/power.md: mục nào **\[ĐO\]** và mục nào **\[ƯỚC TÍNH\]**.  
 - **Kiểm thử:** Có đầy đủ biểu đồ FFT/Allan, bảng đánh giá năng lượng hoàn chỉnh phục vụ báo cáo giảng viên.
 

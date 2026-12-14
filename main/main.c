@@ -5,7 +5,9 @@
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
+#include "driver/temperature_sensor.h"
 
 #include "sensor_types.h"
 #include "i2c_bus.h"
@@ -15,9 +17,185 @@
 #include "humidity.h"
 #include "pressure.h"
 #include "analysis.h"
+#include "battery.h"
+#include "power_mgr.h"
 #include "communicate.h"
 
 static const char *TAG = "tkadd_main";
+
+static const char *reset_reason_str(esp_reset_reason_t reason)
+{
+    switch (reason) {
+        case ESP_RST_POWERON:   return "POWERON";
+        case ESP_RST_EXT:       return "EXT_PIN";
+        case ESP_RST_SW:        return "SW_RESET";
+        case ESP_RST_PANIC:     return "PANIC";
+        case ESP_RST_INT_WDT:   return "INT_WDT";
+        case ESP_RST_TASK_WDT:  return "TASK_WDT";
+        case ESP_RST_WDT:       return "OTHER_WDT";
+        case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT:  return "BROWNOUT";
+        case ESP_RST_SDIO:      return "SDIO";
+        case ESP_RST_USB:       return "USB";
+        case ESP_RST_JTAG:      return "JTAG";
+        default:                return "UNKNOWN";
+    }
+}
+
+static bool init_battery_if_enabled(void)
+{
+#ifdef CONFIG_TKADD_BAT_ADC_ENABLE
+    esp_err_t err = battery_init(CONFIG_TKADD_BAT_ADC_GPIO,
+                                 CONFIG_TKADD_BAT_DIVIDER_NUM,
+                                 CONFIG_TKADD_BAT_DIVIDER_DEN,
+                                 (uint16_t)CONFIG_TKADD_BAT_LOW_MV);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Battery ADC init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+static void init_analysis_defaults(void)
+{
+    analysis_config_t acfg = {
+        .ema_alpha_x100 = (uint8_t)CONFIG_TKADD_EMA_ALPHA_X100,
+        .p0_pa_x10 = (uint32_t)CONFIG_TKADD_P0_PA_X10,
+        .event_temp_delta_x100 = (int16_t)CONFIG_TKADD_EVENT_TEMP_DELTA_X100,
+        .event_rh_delta_x100 = (uint16_t)CONFIG_TKADD_EVENT_RH_DELTA_X100,
+        .event_press_delta_pa_x10 = (uint32_t)CONFIG_TKADD_EVENT_PRESS_DELTA_PA_X10,
+    };
+    ESP_ERROR_CHECK(analysis_init(&acfg));
+}
+
+#ifdef CONFIG_TKADD_MODE_LOGGER
+static void run_logger_cycle(void)
+{
+    power_profile_t prof = {0};
+    prof.wakeup_cause = esp_sleep_get_wakeup_cause();
+    prof.wake_count = power_mgr_get_wake_count();
+    prof.boot_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+
+    /* Phase 1: Sensors + Battery ADC */
+    int64_t t_sensor_start = esp_timer_get_time();
+
+    ESP_ERROR_CHECK(i2c_bus_init(CONFIG_TKADD_I2C_SDA_GPIO, CONFIG_TKADD_I2C_SCL_GPIO));
+    i2c_master_bus_handle_t bus = i2c_bus_get_handle();
+    esp_err_t aht_err = aht20_init(bus);
+    esp_err_t bmp_err = bmp280_init(bus);
+    if (aht_err != ESP_OK) {
+        ESP_LOGE(TAG, "AHT20 init failed: %s", esp_err_to_name(aht_err));
+    }
+    if (bmp_err != ESP_OK) {
+        ESP_LOGE(TAG, "BMP280 init failed: %s", esp_err_to_name(bmp_err));
+    }
+
+    bool bat_enabled = init_battery_if_enabled();
+
+    if (aht_err == ESP_OK) {
+        aht20_start();
+    }
+    if (bmp_err == ESP_OK) {
+        bmp280_start();
+    }
+
+    /* AHT20 requires >= 80 ms; sample battery during wait */
+    battery_status_t bat = {0};
+    if (bat_enabled) {
+        battery_read(&bat);
+    }
+    vTaskDelay(pdMS_TO_TICKS(85));
+
+    aht20_data_t aht_data = {0};
+    bmp280_data_t bmp_data = {0};
+    bool aht_ok = (aht_err == ESP_OK) && (aht20_read(&aht_data) == ESP_OK);
+    bool bmp_ok = (bmp_err == ESP_OK) && (bmp280_read(&bmp_data) == ESP_OK);
+
+    prof.sensor_ms = (uint32_t)((esp_timer_get_time() - t_sensor_start) / 1000ULL);
+
+    /* Phase 2: Signal processing & derived metrics (RTC EMA retained) */
+    int64_t t_analysis_start = esp_timer_get_time();
+    init_analysis_defaults();
+
+    uint16_t seq = power_mgr_next_seq();
+    env_sample_t raw = {
+        .temp_c_x100 = temperature_combine_x100(aht_data.temp_c_x100, aht_ok,
+                                                bmp_data.temp_c_x100, bmp_ok),
+        .rh_x100 = aht_ok ? humidity_clamp_x100(aht_data.rh_x100) : 0,
+        .press_pa_x10 = bmp_ok ? pressure_normalize_pa_x10(bmp_data.press_pa_x10) : 0,
+        .t_rel_s = power_mgr_get_elapsed_s(),
+        .seq = seq,
+        .flags = (!aht_ok || !bmp_ok) ? ENV_FLAG_ERROR : 0,
+    };
+
+    env_sample_t filt = {0};
+    analysis_derived_t derived = {0};
+    analysis_process(&raw, &filt, &derived);
+    prof.analysis_ms = (uint32_t)((esp_timer_get_time() - t_analysis_start) / 1000ULL);
+
+    if (bat.valid) {
+        ESP_LOGI(TAG,
+                 "[LOGGER #%u t=%lus] T=%.2fC RH=%.2f%% P=%.2fhPa | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | Bat=%umV (%u%%)%s",
+                 filt.seq,
+                 (unsigned long)filt.t_rel_s,
+                 filt.temp_c_x100 / 100.0,
+                 filt.rh_x100 / 100.0,
+                 filt.press_pa_x10 / 1000.0,
+                 derived.dew_point_c,
+                 derived.abs_humidity_gm3,
+                 derived.altitude_m,
+                 analysis_trend_str(derived.trend_3h),
+                 (filt.flags & ENV_FLAG_EVENT) ? 1 : 0,
+                 bat.vbat_mv,
+                 bat.soc_pct,
+                 bat.is_low ? " [LOW BAT]" : "");
+    } else {
+        ESP_LOGI(TAG,
+                 "[LOGGER #%u t=%lus] T=%.2fC RH=%.2f%% P=%.2fhPa | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | Bat=N/A (%umV)",
+                 filt.seq,
+                 (unsigned long)filt.t_rel_s,
+                 filt.temp_c_x100 / 100.0,
+                 filt.rh_x100 / 100.0,
+                 filt.press_pa_x10 / 1000.0,
+                 derived.dew_point_c,
+                 derived.abs_humidity_gm3,
+                 derived.altitude_m,
+                 analysis_trend_str(derived.trend_3h),
+                 (filt.flags & ENV_FLAG_EVENT) ? 1 : 0,
+                 bat.vbat_mv);
+    }
+
+    /* Phase 3: BLE Advertising burst (0x181A, TX <= +9 dBm) */
+    int64_t t_radio_start = esp_timer_get_time();
+    esp_err_t ble_err = communicate_ble_advertise_once(&filt, &bat,
+                                                       CONFIG_TKADD_BLE_ADV_DURATION_MS);
+    if (ble_err != ESP_OK) {
+        ESP_LOGW(TAG, "BLE advertise failed: %s", esp_err_to_name(ble_err));
+    }
+    prof.radio_ms = (uint32_t)((esp_timer_get_time() - t_radio_start) / 1000ULL);
+
+    /* Release peripherals cleanly before deep sleep */
+    if (bat_enabled) {
+        battery_deinit();
+    }
+    if (aht_err == ESP_OK) {
+        aht20_deinit();
+    }
+    if (bmp_err == ESP_OK) {
+        bmp280_deinit();
+    }
+    i2c_bus_deinit();
+
+    prof.total_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    power_mgr_log_profile(&prof);
+
+    /* Phase 4: Deep Sleep */
+    power_mgr_enter_deep_sleep(CONFIG_TKADD_LOGGER_INTERVAL_S);
+}
+#endif /* CONFIG_TKADD_MODE_LOGGER */
 
 void app_main(void)
 {
@@ -27,11 +205,39 @@ void app_main(void)
     uint32_t flash_size = 0;
     esp_flash_get_size(NULL, &flash_size);
 
-    ESP_LOGI(TAG, "TKADD boot OK | id=%s | %s (%d cores, flash=%lu MB)",
+    esp_reset_reason_t rst_reason = esp_reset_reason();
+    ESP_LOGI(TAG, "TKADD boot OK | id=%s | mode=%s | reset_reason=%s (%d) | %s (%d cores, flash=%lu MB)",
              CONFIG_TKADD_DEVICE_ID,
+#ifdef CONFIG_TKADD_MODE_LOGGER
+             "LOGGER",
+#else
+             "DEMO",
+#endif
+             reset_reason_str(rst_reason),
+             (int)rst_reason,
              CONFIG_IDF_TARGET,
              chip_info.cores,
              (unsigned long)(flash_size / (1024 * 1024)));
+
+#ifdef CONFIG_TKADD_MODE_LOGGER
+    if (CONFIG_TKADD_LOGGER_USB_DEBUG_DELAY_MS > 0) {
+        vTaskDelay(pdMS_TO_TICKS(CONFIG_TKADD_LOGGER_USB_DEBUG_DELAY_MS));
+    }
+    power_mgr_init();
+    run_logger_cycle();
+    return;
+#else
+    temperature_sensor_handle_t tsens = NULL;
+    temperature_sensor_config_t tsens_cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
+    if (temperature_sensor_install(&tsens_cfg, &tsens) == ESP_OK) {
+        if (temperature_sensor_enable(tsens) != ESP_OK) {
+            ESP_LOGW(TAG, "Internal temp sensor enable failed");
+            tsens = NULL;
+        }
+    } else {
+        ESP_LOGW(TAG, "Internal temp sensor install failed");
+        tsens = NULL;
+    }
 
     ESP_ERROR_CHECK(i2c_bus_init(CONFIG_TKADD_I2C_SDA_GPIO, CONFIG_TKADD_I2C_SCL_GPIO));
     ESP_ERROR_CHECK(i2c_bus_scan());
@@ -46,34 +252,33 @@ void app_main(void)
         ESP_LOGE(TAG, "BMP280 init failed: %s", esp_err_to_name(bmp_err));
     }
 
-    analysis_config_t acfg = {
-        .ema_alpha_x100 = (uint8_t)CONFIG_TKADD_EMA_ALPHA_X100,
-        .p0_pa_x10 = (uint32_t)CONFIG_TKADD_P0_PA_X10,
-        .event_temp_delta_x100 = (int16_t)CONFIG_TKADD_EVENT_TEMP_DELTA_X100,
-        .event_rh_delta_x100 = (uint16_t)CONFIG_TKADD_EVENT_RH_DELTA_X100,
-        .event_press_delta_pa_x10 = (uint32_t)CONFIG_TKADD_EVENT_PRESS_DELTA_PA_X10,
-    };
-    ESP_ERROR_CHECK(analysis_init(&acfg));
+    bool bat_enabled = init_battery_if_enabled();
+    init_analysis_defaults();
 
-#ifdef CONFIG_TKADD_MODE_DEMO
     if (communicate_wifi_init() == ESP_OK) {
         ESP_ERROR_CHECK(communicate_webserver_start());
     } else {
         ESP_LOGW(TAG, "Wi-Fi skipped (check CONFIG_TKADD_WIFI_SSID)");
     }
-#endif
 
 #ifdef CONFIG_TKADD_CSV_OUTPUT
-    printf("seq,t_s,t_raw_c,t_filt_c,rh_raw,rh_filt,p_raw_hpa,p_filt_hpa,dew_c,ah_gm3,alt_m,flags\n");
+    printf("seq,t_s,t_raw_c,t_filt_c,rh_raw,rh_filt,p_raw_hpa,p_filt_hpa,dew_c,ah_gm3,alt_m,flags,chip_temp_c,rssi_dbm,i2c_err,wifi_disc,min_heap\n");
+    fflush(stdout);
 #endif
 
     uint16_t seq = 0;
+    uint32_t i2c_err_cnt = 0;
     while (1) {
         if (aht_err == ESP_OK) {
             aht20_start();
         }
         if (bmp_err == ESP_OK) {
             bmp280_start();
+        }
+
+        battery_status_t bat = {0};
+        if (bat_enabled) {
+            battery_read(&bat);
         }
 
         /* AHT20 requires >= 80 ms; both sensors measure in parallel */
@@ -83,6 +288,20 @@ void app_main(void)
         bmp280_data_t bmp_data = {0};
         bool aht_ok = (aht_err == ESP_OK) && (aht20_read(&aht_data) == ESP_OK);
         bool bmp_ok = (bmp_err == ESP_OK) && (bmp280_read(&bmp_data) == ESP_OK);
+        if (!aht_ok || !bmp_ok) {
+            i2c_err_cnt++;
+        }
+
+        float chip_temp_c = -99.0f;
+        if (tsens != NULL) {
+            if (temperature_sensor_get_celsius(tsens, &chip_temp_c) != ESP_OK) {
+                chip_temp_c = -99.0f;
+            }
+        }
+
+        int8_t rssi = communicate_wifi_get_rssi();
+        uint32_t wifi_disc = communicate_wifi_get_disconnect_count();
+        uint32_t min_heap = esp_get_minimum_free_heap_size();
 
         env_sample_t raw = {
             .temp_c_x100 = temperature_combine_x100(aht_data.temp_c_x100, aht_ok,
@@ -98,12 +317,11 @@ void app_main(void)
         analysis_derived_t derived = {0};
         analysis_process(&raw, &filt, &derived);
 
-#ifdef CONFIG_TKADD_MODE_DEMO
         communicate_webserver_update(&filt, &derived);
-#endif
+        communicate_webserver_update_battery(&bat);
 
 #ifdef CONFIG_TKADD_CSV_OUTPUT
-        printf("%u,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,0x%02X\n",
+        printf("%u,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,0x%02X,%.2f,%d,%lu,%lu,%lu\n",
                filt.seq,
                (unsigned long)filt.t_rel_s,
                raw.temp_c_x100 / 100.0,
@@ -115,17 +333,30 @@ void app_main(void)
                derived.dew_point_c,
                derived.abs_humidity_gm3,
                derived.altitude_m,
-               filt.flags);
+               filt.flags,
+               chip_temp_c,
+               rssi,
+               (unsigned long)i2c_err_cnt,
+               (unsigned long)wifi_disc,
+               (unsigned long)min_heap);
+        fflush(stdout);
 #else
         char ip_buf[16] = "0.0.0.0";
         communicate_wifi_get_ip(ip_buf, sizeof(ip_buf));
-        int8_t rssi = communicate_wifi_get_rssi();
         const char *rssi_warn = (rssi == -127) ? " [DISCONNECTED]"
                               : (rssi < -80)   ? " [CRIT: WEAK]"
                               : (rssi < -70)   ? " [WARN: LOW]"
                                                : "";
+        char bat_buf[36];
+        if (bat.valid) {
+            snprintf(bat_buf, sizeof(bat_buf), "%umV(%u%%)%s",
+                     bat.vbat_mv, bat.soc_pct, bat.is_low ? "[LOW]" : "");
+        } else {
+            snprintf(bat_buf, sizeof(bat_buf), "N/A(%umV)", bat.vbat_mv);
+        }
+
         ESP_LOGI(TAG,
-                 "[#%u t=%lus] Raw(T=%.2f RH=%.2f P=%.2f) -> Filt(T=%.2f RH=%.2f P=%.2f) | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | WiFi=%s rssi=%d%s",
+                 "[#%u t=%lus] Raw(T=%.2f RH=%.2f P=%.2f) -> Filt(T=%.2f RH=%.2f P=%.2f) | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | WiFi=%s rssi=%d%s | Bat=%s | ChipT=%.1fC i2c_err=%lu wifi_disc=%lu min_heap=%lu",
                  filt.seq,
                  (unsigned long)filt.t_rel_s,
                  raw.temp_c_x100 / 100.0,
@@ -141,12 +372,25 @@ void app_main(void)
                  (filt.flags & ENV_FLAG_EVENT) ? 1 : 0,
                  ip_buf,
                  rssi,
-                 rssi_warn);
+                 rssi_warn,
+                 bat_buf,
+                 chip_temp_c,
+                 (unsigned long)i2c_err_cnt,
+                 (unsigned long)wifi_disc,
+                 (unsigned long)min_heap);
         if (rssi != -127 && rssi < -80) {
             ESP_LOGW(TAG, "RSSI critical (%d dBm): check DIY antenna alignment/connection", rssi);
+        }
+        if (chip_temp_c > 65.0f) {
+            ESP_LOGW(TAG, "Chip die temperature high (%.1f C): inspect thermal/RF load", chip_temp_c);
+        }
+        if (bat.valid && bat.is_low) {
+            ESP_LOGW(TAG, "Li-Po battery low: %u mV (%u%%) < %d mV",
+                     bat.vbat_mv, bat.soc_pct, CONFIG_TKADD_BAT_LOW_MV);
         }
 #endif
 
         vTaskDelay(pdMS_TO_TICKS(1915));
     }
+#endif /* CONFIG_TKADD_MODE_LOGGER */
 }

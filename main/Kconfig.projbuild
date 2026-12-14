@@ -99,4 +99,45 @@ menu "TKADD Configuration"
             range 10 180
     endmenu
 
+    menu "Battery Monitor (Li-Po 1S ADC)"
+        config TKADD_BAT_ADC_ENABLE
+            bool "Enable Li-Po battery voltage monitoring via ADC divider"
+            default y
+
+        config TKADD_BAT_ADC_GPIO
+            int "Battery ADC GPIO (D0 = GPIO2 / ADC1_CH2 on XIAO ESP32-C3)"
+            depends on TKADD_BAT_ADC_ENABLE
+            default 2
+
+        config TKADD_BAT_DIVIDER_NUM
+            int "Voltage divider numerator (e.g. 2 for equal 220k+220k resistors)"
+            depends on TKADD_BAT_ADC_ENABLE
+            default 2
+            range 1 1000
+
+        config TKADD_BAT_DIVIDER_DEN
+            int "Voltage divider denominator (e.g. 1 for equal 220k+220k resistors)"
+            depends on TKADD_BAT_ADC_ENABLE
+            default 1
+            range 1 1000
+
+        config TKADD_BAT_LOW_MV
+            int "Low-battery warning threshold (mV)"
+            depends on TKADD_BAT_ADC_ENABLE
+            default 3400
+            range 3000 3800
+    endmenu
+
+    menu "BLE Advertising (LOGGER mode)"
+        config TKADD_BLE_ADV_DURATION_MS
+            int "BLE advertising burst duration per wake cycle (ms)"
+            default 1500
+            range 300 10000
+
+        config TKADD_LOGGER_USB_DEBUG_DELAY_MS
+            int "USB Serial/JTAG reconnect delay on wake (ms, 0 for battery deployment)"
+            default 0
+            range 0 5000
+    endmenu
+
 endmenu

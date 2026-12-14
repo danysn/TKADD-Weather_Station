@@ -1,5 +1,5 @@
 idf_component_register(
     SRCS "main.c"
     INCLUDE_DIRS "."
-    REQUIRES sensor_types esp_system spi_flash i2c_bus aht20 bmp280 temperature humidity pressure analysis communicate esp_timer
+    REQUIRES sensor_types esp_system spi_flash i2c_bus aht20 bmp280 temperature humidity pressure analysis communicate battery power_mgr esp_timer esp_driver_tsens
 )
