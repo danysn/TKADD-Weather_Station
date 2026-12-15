@@ -18,6 +18,20 @@ menu "TKADD Configuration"
             bool "LOGGER (Deep Sleep)"
     endchoice
 
+    choice TKADD_CROP_PROFILE
+        prompt "Greenhouse Crop Profile (WebServer + LCD)"
+        default TKADD_CROP_MELON
+        help
+            Select target greenhouse crop thresholds synchronized across WebServer and ST7789 LCD.
+
+        config TKADD_CROP_MELON
+            bool "Dua luoi (Melon - High compatibility, Saigon default)"
+        config TKADD_CROP_STRAWBERRY
+            bool "Dau tay (Strawberry - Weak compatibility, cool climate)"
+        config TKADD_CROP_VANILLA
+            bool "Vani (Vanilla - Poor ambient compatibility, 85-95% RH)"
+    endchoice
+
     menu "GPIO Pin Assignment"
         config TKADD_I2C_SDA_GPIO
             int "I2C SDA GPIO"
@@ -49,6 +63,11 @@ menu "TKADD Configuration"
     endmenu
 
     menu "Sampling & Analysis"
+        config TKADD_DEMO_INTERVAL_MS
+            int "DEMO mode sampling & LCD refresh interval (ms, 1000 = 1 Hz)"
+            default 1000
+            range 500 10000
+
         config TKADD_LOGGER_INTERVAL_S
             int "Logger wake interval (seconds)"
             default 600
@@ -138,6 +157,18 @@ menu "TKADD Configuration"
             int "USB Serial/JTAG reconnect delay on wake (ms, 0 for battery deployment)"
             default 0
             range 0 5000
+    endmenu
+
+    menu "Display (ST7789VW LCD)"
+        config TKADD_LCD_ENABLE
+            bool "Enable ST7789VW 240x320 SPI LCD in DEMO mode"
+            default y
+
+        config TKADD_LCD_SPI_CLOCK_MHZ
+            int "ST7789VW SPI pixel clock (MHz)"
+            depends on TKADD_LCD_ENABLE
+            default 20
+            range 4 40
     endmenu
 
 endmenu

@@ -6,6 +6,8 @@ sdkconfig.defaults.local
 dependencies.lock
 managed_components/
 backup_s3/
+image
+
 
 # Logs & temporary capture data
 *.log

@@ -16,19 +16,35 @@ static uint32_t s_div_den = 1;
 static uint16_t s_low_mv = 3400;
 static bool s_initialized = false;
 
-/* Piecewise-linear 1S Li-Po open-circuit discharge curve (mV -> %) */
+/*
+ * 21-point nonlinear 1S Li-Po (3.7V nominal) discharge curve (OCV / light load <= 0.1C).
+ * Captures the steep drop-off below 3.69V, flat mid-charge plateau (3.73V-3.87V),
+ * and upper charge slope (3.91V-4.20V).
+ */
 static const struct {
     uint16_t mv;
     uint8_t  pct;
 } s_lipo_lut[] = {
-    { 3000,   0 },
-    { 3300,   5 },
-    { 3500,  15 },
-    { 3650,  30 },
-    { 3750,  50 },
-    { 3850,  70 },
-    { 4000,  85 },
-    { 4100,  95 },
+    { 3270,   0 },
+    { 3610,   5 },
+    { 3690,  10 },
+    { 3710,  15 },
+    { 3730,  20 },
+    { 3750,  25 },
+    { 3770,  30 },
+    { 3790,  35 },
+    { 3800,  40 },
+    { 3820,  45 },
+    { 3840,  50 },
+    { 3850,  55 },
+    { 3870,  60 },
+    { 3910,  65 },
+    { 3950,  70 },
+    { 3980,  75 },
+    { 4020,  80 },
+    { 4080,  85 },
+    { 4110,  90 },
+    { 4150,  95 },
     { 4200, 100 },
 };
 
@@ -47,7 +63,8 @@ static uint8_t lipo_mv_to_soc(uint16_t mv)
         if (mv >= v0 && mv <= v1) {
             uint8_t p0 = s_lipo_lut[i].pct;
             uint8_t p1 = s_lipo_lut[i + 1].pct;
-            return (uint8_t)(p0 + ((uint32_t)(mv - v0) * (p1 - p0)) / (v1 - v0));
+            uint32_t span = (uint32_t)(v1 - v0);
+            return (uint8_t)(p0 + (((uint32_t)(mv - v0) * (p1 - p0) + span / 2U) / span));
         }
     }
     return 0;

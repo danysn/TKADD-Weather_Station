@@ -10,6 +10,7 @@
 #include "driver/temperature_sensor.h"
 
 #include "sensor_types.h"
+#include "crop_profile.h"
 #include "i2c_bus.h"
 #include "aht20.h"
 #include "bmp280.h"
@@ -20,6 +21,7 @@
 #include "battery.h"
 #include "power_mgr.h"
 #include "communicate.h"
+#include "tkadd_ui.h"
 
 static const char *TAG = "tkadd_main";
 
@@ -206,13 +208,16 @@ void app_main(void)
     esp_flash_get_size(NULL, &flash_size);
 
     esp_reset_reason_t rst_reason = esp_reset_reason();
-    ESP_LOGI(TAG, "TKADD boot OK | id=%s | mode=%s | reset_reason=%s (%d) | %s (%d cores, flash=%lu MB)",
+    const crop_profile_t *crop = crop_profile_get_active();
+    ESP_LOGI(TAG, "TKADD boot OK | id=%s | mode=%s | crop=%s (%s) | reset_reason=%s (%d) | %s (%d cores, flash=%lu MB)",
              CONFIG_TKADD_DEVICE_ID,
 #ifdef CONFIG_TKADD_MODE_LOGGER
              "LOGGER",
 #else
              "DEMO",
 #endif
+             crop->key,
+             crop->name_lcd,
              reset_reason_str(rst_reason),
              (int)rst_reason,
              CONFIG_IDF_TARGET,
@@ -254,6 +259,23 @@ void app_main(void)
 
     bool bat_enabled = init_battery_if_enabled();
     init_analysis_defaults();
+
+    bool lcd_ready = false;
+#ifdef CONFIG_TKADD_LCD_ENABLE
+    st7789_config_t lcd_cfg = {
+        .cs_gpio = CONFIG_TKADD_LCD_CS_GPIO,
+        .dc_gpio = CONFIG_TKADD_LCD_DC_GPIO,
+        .rst_gpio = CONFIG_TKADD_LCD_RST_GPIO,
+        .mosi_gpio = CONFIG_TKADD_LCD_MOSI_GPIO,
+        .clk_gpio = CONFIG_TKADD_LCD_CLK_GPIO,
+        .spi_clock_hz = CONFIG_TKADD_LCD_SPI_CLOCK_MHZ * 1000000,
+    };
+    if (tkadd_ui_init(&lcd_cfg) == ESP_OK) {
+        lcd_ready = true;
+    } else {
+        ESP_LOGW(TAG, "ST7789VW LCD init failed; continuing without display");
+    }
+#endif
 
     if (communicate_wifi_init() == ESP_OK) {
         ESP_ERROR_CHECK(communicate_webserver_start());
@@ -320,6 +342,13 @@ void app_main(void)
         communicate_webserver_update(&filt, &derived);
         communicate_webserver_update_battery(&bat);
 
+        char ip_buf[16] = "0.0.0.0";
+        communicate_wifi_get_ip(ip_buf, sizeof(ip_buf));
+
+        if (lcd_ready) {
+            tkadd_ui_update(&filt, &derived, &bat, ip_buf, rssi, chip_temp_c);
+        }
+
 #ifdef CONFIG_TKADD_CSV_OUTPUT
         printf("%u,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,0x%02X,%.2f,%d,%lu,%lu,%lu\n",
                filt.seq,
@@ -341,8 +370,6 @@ void app_main(void)
                (unsigned long)min_heap);
         fflush(stdout);
 #else
-        char ip_buf[16] = "0.0.0.0";
-        communicate_wifi_get_ip(ip_buf, sizeof(ip_buf));
         const char *rssi_warn = (rssi == -127) ? " [DISCONNECTED]"
                               : (rssi < -80)   ? " [CRIT: WEAK]"
                               : (rssi < -70)   ? " [WARN: LOW]"
@@ -390,7 +417,10 @@ void app_main(void)
         }
 #endif
 
-        vTaskDelay(pdMS_TO_TICKS(1915));
+        uint32_t wait_ms = (CONFIG_TKADD_DEMO_INTERVAL_MS > 85)
+                         ? (uint32_t)(CONFIG_TKADD_DEMO_INTERVAL_MS - 85)
+                         : 100U;
+        vTaskDelay(pdMS_TO_TICKS(wait_ms));
     }
 #endif /* CONFIG_TKADD_MODE_LOGGER */
 }

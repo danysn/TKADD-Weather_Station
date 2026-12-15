@@ -70,11 +70,11 @@ docs/                            # Số liệu CSV, biểu đồ và báo cáo n
 
 ### Bước 1: Clone dự án & tạo cấu hình Wi-Fi cục bộ (bảo mật)
 ```bash
-git clone <URL_REPO>
+git clone https://github.com/danysn/TKADD-Weather_Station.git
 cd EMSY
 cp sdkconfig.defaults.local.example sdkconfig.defaults.local   # Windows: copy sdkconfig.defaults.local.example sdkconfig.defaults.local
 ```
-Mở `sdkconfig.defaults.local` và điền `CONFIG_TKADD_WIFI_SSID` / `CONFIG_TKADD_WIFI_PASSWORD` của bạn. File này đã nằm trong `.gitignore` nên **không bao giờ bị đẩy lên GitHub**.
+Mở `sdkconfig.defaults.local` và điền `CONFIG_TKADD_WIFI_SSID` / `CONFIG_TKADD_WIFI_PASSWORD` của bạn. File này đã nằm trong `.gitignore`.
 
 ### Bước 2: Chọn target, build & nạp firmware
 - **Trên Linux:**

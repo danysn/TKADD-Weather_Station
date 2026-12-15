@@ -6,6 +6,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "communicate.h"
+#include "crop_profile.h"
 #include "web_ui.h"
 
 static const char *TAG = "web_server";
@@ -105,12 +106,17 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "{\"seq\":0,\"history\":[]}");
     }
 
-    char chunk[320];
+    const crop_profile_t *crop = crop_profile_get_active();
+    char chunk[640];
     int len = snprintf(
         chunk, sizeof(chunk),
         "{\"id\":\"%s\",\"seq\":%u,\"t\":%.2f,\"rh\":%.2f,\"p\":%.2f,"
         "\"dew\":%.2f,\"ah\":%.2f,\"alt\":%.1f,\"trend\":\"%s\","
-        "\"ev\":%d,\"err\":%d,\"rssi\":%d,\"vbat_mv\":%u,\"soc\":%u,\"bat_low\":%d,\"bat_valid\":%d,\"history\":[",
+        "\"ev\":%d,\"err\":%d,\"rssi\":%d,\"vbat_mv\":%u,\"soc\":%u,\"bat_low\":%d,\"bat_valid\":%d,"
+        "\"crop\":{\"key\":\"%s\",\"name\":\"%s\",\"compat\":\"%s\","
+        "\"t\":[%.1f,%.1f,%.1f,%.1f],\"rh\":[%.1f,%.1f,%.1f,%.1f],"
+        "\"p\":[%.1f,%.1f,%.1f,%.1f],\"dew\":[%.1f,%.1f],\"ah\":[%.1f,%.1f,%.1f,%.1f]},"
+        "\"history\":[",
         CONFIG_TKADD_DEVICE_ID,
         filt.seq,
         filt.temp_c_x100 / 100.0,
@@ -126,7 +132,15 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
         bat.vbat_mv,
         bat.soc_pct,
         bat.is_low ? 1 : 0,
-        bat.valid ? 1 : 0);
+        bat.valid ? 1 : 0,
+        crop->key,
+        crop->name_vi,
+        crop->compat_vi,
+        crop->t_opt_min, crop->t_opt_max, crop->t_warn_min, crop->t_warn_max,
+        crop->rh_opt_min, crop->rh_opt_max, crop->rh_warn_min, crop->rh_warn_max,
+        crop->p_opt_min, crop->p_opt_max, crop->p_warn_min, crop->p_warn_max,
+        crop->dew_ok_dt, crop->dew_warn_dt,
+        crop->ah_opt_min, crop->ah_opt_max, crop->ah_warn_min, crop->ah_warn_max);
     if (len < 0 || httpd_resp_send_chunk(req, chunk, len) != ESP_OK) {
         return ESP_FAIL;
     }
