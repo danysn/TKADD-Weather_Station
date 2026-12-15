@@ -138,7 +138,7 @@ static const char WEB_INDEX_HTML[] =
 "document.getElementById('h-sub').textContent=cr.compat+' \u00b7 ESP32-C3 Node \u00b7 AHT20 + BMP280 \u00b7 TX Cap 10 mW';"
 "const crEl=document.getElementById('m-crop');crEl.textContent='C\u00e2y: '+cr.name;crEl.className='pill ok';"
 "const bEl=document.getElementById('m-bat');"
-"if(d.bat_valid){bEl.textContent='BAT: '+d.soc+'% ('+(d.vbat_mv/1000).toFixed(2)+'V)';bEl.className=d.bat_low?'pill crit':(d.soc<35?'pill warn':'pill ok');}"
+"if(d.bat_valid){bEl.textContent='BAT: '+d.soc+'% ('+(d.vbat_mv/1000).toFixed(2)+'V)';bEl.className=d.bat_low?'pill crit':(d.bat_warn?'pill warn':'pill ok');}"
 "else{bEl.textContent='BAT: USB / N/A';bEl.className='pill';}"
 "document.getElementById('m-id').textContent='id: '+d.id;"
 "document.getElementById('m-seq').textContent='seq: #'+d.seq;"

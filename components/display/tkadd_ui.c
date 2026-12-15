@@ -286,7 +286,7 @@ esp_err_t tkadd_ui_update(const env_sample_t *filt,
     if (bat != NULL && bat->valid) {
         snprintf(bat_buf, sizeof(bat_buf), "BAT:%3u%% %.2fV",
                  (unsigned)bat->soc_pct, bat->vbat_mv / 1000.0f);
-        bat_col = bat->is_low ? COL_CRIT : (bat->soc_pct < 35) ? COL_WARN : COL_OK;
+        bat_col = bat->is_low ? COL_CRIT : (bat->is_warn ? COL_WARN : COL_OK);
     } else {
         snprintf(bat_buf, sizeof(bat_buf), "BAT: USB / N/A");
         bat_col = COL_MUTED;

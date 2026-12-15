@@ -112,7 +112,7 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
         chunk, sizeof(chunk),
         "{\"id\":\"%s\",\"seq\":%u,\"t\":%.2f,\"rh\":%.2f,\"p\":%.2f,"
         "\"dew\":%.2f,\"ah\":%.2f,\"alt\":%.1f,\"trend\":\"%s\","
-        "\"ev\":%d,\"err\":%d,\"rssi\":%d,\"vbat_mv\":%u,\"soc\":%u,\"bat_low\":%d,\"bat_valid\":%d,"
+        "\"ev\":%d,\"err\":%d,\"rssi\":%d,\"vbat_mv\":%u,\"soc\":%u,\"bat_warn\":%d,\"bat_low\":%d,\"bat_valid\":%d,"
         "\"crop\":{\"key\":\"%s\",\"name\":\"%s\",\"compat\":\"%s\","
         "\"t\":[%.1f,%.1f,%.1f,%.1f],\"rh\":[%.1f,%.1f,%.1f,%.1f],"
         "\"p\":[%.1f,%.1f,%.1f,%.1f],\"dew\":[%.1f,%.1f],\"ah\":[%.1f,%.1f,%.1f,%.1f]},"
@@ -131,6 +131,7 @@ static esp_err_t api_data_get_handler(httpd_req_t *req)
         communicate_wifi_get_rssi(),
         bat.vbat_mv,
         bat.soc_pct,
+        bat.is_warn ? 1 : 0,
         bat.is_low ? 1 : 0,
         bat.valid ? 1 : 0,
         crop->key,

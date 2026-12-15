@@ -50,6 +50,7 @@ static bool init_battery_if_enabled(void)
     esp_err_t err = battery_init(CONFIG_TKADD_BAT_ADC_GPIO,
                                  CONFIG_TKADD_BAT_DIVIDER_NUM,
                                  CONFIG_TKADD_BAT_DIVIDER_DEN,
+                                 (uint16_t)CONFIG_TKADD_BAT_WARN_MV,
                                  (uint16_t)CONFIG_TKADD_BAT_LOW_MV);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Battery ADC init failed: %s", esp_err_to_name(err));
@@ -153,7 +154,7 @@ static void run_logger_cycle(void)
                  (filt.flags & ENV_FLAG_EVENT) ? 1 : 0,
                  bat.vbat_mv,
                  bat.soc_pct,
-                 bat.is_low ? " [LOW BAT]" : "");
+                 bat.is_low ? " [LOW BAT]" : (bat.is_warn ? " [WARN BAT]" : ""));
     } else {
         ESP_LOGI(TAG,
                  "[LOGGER #%u t=%lus] T=%.2fC RH=%.2f%% P=%.2fhPa | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | Bat=N/A (%umV)",
@@ -377,7 +378,8 @@ void app_main(void)
         char bat_buf[36];
         if (bat.valid) {
             snprintf(bat_buf, sizeof(bat_buf), "%umV(%u%%)%s",
-                     bat.vbat_mv, bat.soc_pct, bat.is_low ? "[LOW]" : "");
+                     bat.vbat_mv, bat.soc_pct,
+                     bat.is_low ? "[LOW]" : (bat.is_warn ? "[WARN]" : ""));
         } else {
             snprintf(bat_buf, sizeof(bat_buf), "N/A(%umV)", bat.vbat_mv);
         }
@@ -412,8 +414,11 @@ void app_main(void)
             ESP_LOGW(TAG, "Chip die temperature high (%.1f C): inspect thermal/RF load", chip_temp_c);
         }
         if (bat.valid && bat.is_low) {
-            ESP_LOGW(TAG, "Li-Po battery low: %u mV (%u%%) < %d mV",
+            ESP_LOGW(TAG, "Li-Po battery ALARM: %u mV (%u%%) <= %d mV",
                      bat.vbat_mv, bat.soc_pct, CONFIG_TKADD_BAT_LOW_MV);
+        } else if (bat.valid && bat.is_warn) {
+            ESP_LOGW(TAG, "Li-Po battery WARN: %u mV (%u%%) <= %d mV",
+                     bat.vbat_mv, bat.soc_pct, CONFIG_TKADD_BAT_WARN_MV);
         }
 #endif
 

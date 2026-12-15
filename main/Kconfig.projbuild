@@ -140,8 +140,14 @@ menu "TKADD Configuration"
             default 1
             range 1 1000
 
+        config TKADD_BAT_WARN_MV
+            int "Yellow battery warning threshold (mV)"
+            depends on TKADD_BAT_ADC_ENABLE
+            default 3500
+            range 3100 3850
+
         config TKADD_BAT_LOW_MV
-            int "Low-battery warning threshold (mV)"
+            int "Red battery alarm / cutoff threshold (mV)"
             depends on TKADD_BAT_ADC_ENABLE
             default 3400
             range 3000 3800
