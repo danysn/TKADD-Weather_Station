@@ -1,0 +1,44 @@
+# Render Blueprint for TKADD V2.3 Cloud Dashboard & MQTT Subscriber (Free Tier, Singapore)
+# Deploy via Render Dashboard -> New -> Blueprint -> Connect this repository.
+# All sensitive values (sync: false) are entered securely in Render Dashboard — never committed to Git.
+
+services:
+  - type: web
+    name: tkadd-dashboard
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: tools/v2_server
+    buildCommand: pip install -r requirements.txt
+    startCommand: python run_server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      # EMQX Cloud Serverless (TLS 8883)
+      - key: TKADD_MQTT_HOST
+        sync: false
+      - key: TKADD_MQTT_PORT
+        value: "8883"
+      - key: TKADD_MQTT_TLS
+        value: "1"
+      - key: TKADD_MQTT_CA_CERT
+        value: emqx
+      - key: TKADD_MQTT_USERNAME
+        sync: false
+      - key: TKADD_MQTT_PASSWORD
+        sync: false
+      - key: TKADD_TOPIC_PREFIX
+        value: tkadd
+      - key: TKADD_DEVICE_ID
+        value: tkadd-node1
+      # Turso Cloud SQLite (persistent database across Render restarts/sleep)
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      # Per-session Web Dashboard PIN (choose your own secret PIN, e.g. 6+ digits/chars)
+      - key: TKADD_DASHBOARD_PIN
+        sync: false
+      - key: TKADD_SESSION_TTL_MIN
+        value: "60"

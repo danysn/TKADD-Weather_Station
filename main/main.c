@@ -280,6 +280,9 @@ void app_main(void)
 
     if (communicate_wifi_init() == ESP_OK) {
         ESP_ERROR_CHECK(communicate_webserver_start());
+        if (communicate_mqtt_init("DEMO") != ESP_OK) {
+            ESP_LOGW(TAG, "MQTT skipped (check CONFIG_TKADD_MQTT_BROKER_URI)");
+        }
     } else {
         ESP_LOGW(TAG, "Wi-Fi skipped (check CONFIG_TKADD_WIFI_SSID)");
     }
@@ -291,6 +294,7 @@ void app_main(void)
 
     uint16_t seq = 0;
     uint32_t i2c_err_cnt = 0;
+    int64_t last_mqtt_pub_us = -1;
     while (1) {
         if (aht_err == ESP_OK) {
             aht20_start();
@@ -343,6 +347,18 @@ void app_main(void)
         communicate_webserver_update(&filt, &derived);
         communicate_webserver_update_battery(&bat);
 
+        if (communicate_mqtt_is_connected()) {
+            int64_t now_us = esp_timer_get_time();
+            uint32_t pub_int_ms = communicate_mqtt_get_publish_interval_ms();
+            bool force_pub = communicate_mqtt_consume_measure_now();
+            if (force_pub || last_mqtt_pub_us < 0 ||
+                (now_us - last_mqtt_pub_us) >= ((int64_t)pub_int_ms * 1000LL)) {
+                if (communicate_mqtt_publish_telemetry(&filt, &derived, &bat, rssi, "DEMO") == ESP_OK) {
+                    last_mqtt_pub_us = now_us;
+                }
+            }
+        }
+
         char ip_buf[16] = "0.0.0.0";
         communicate_wifi_get_ip(ip_buf, sizeof(ip_buf));
 
@@ -385,7 +401,7 @@ void app_main(void)
         }
 
         ESP_LOGI(TAG,
-                 "[#%u t=%lus] Raw(T=%.2f RH=%.2f P=%.2f) -> Filt(T=%.2f RH=%.2f P=%.2f) | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | WiFi=%s rssi=%d%s | Bat=%s | ChipT=%.1fC i2c_err=%lu wifi_disc=%lu min_heap=%lu",
+                 "[#%u t=%lus] Raw(T=%.2f RH=%.2f P=%.2f) -> Filt(T=%.2f RH=%.2f P=%.2f) | Td=%.2fC AH=%.2fg/m3 Alt=%.1fm Trend=%s ev=%d | WiFi=%s rssi=%d%s | MQTT=%s(%s,pub=%lu,cmd=%lu) | Bat=%s | ChipT=%.1fC i2c_err=%lu wifi_disc=%lu min_heap=%lu",
                  filt.seq,
                  (unsigned long)filt.t_rel_s,
                  raw.temp_c_x100 / 100.0,
@@ -402,6 +418,10 @@ void app_main(void)
                  ip_buf,
                  rssi,
                  rssi_warn,
+                 communicate_mqtt_is_connected() ? "ON" : "OFF",
+                 communicate_mqtt_is_tls() ? "TLS" : "TCP",
+                 (unsigned long)communicate_mqtt_get_pub_count(),
+                 (unsigned long)communicate_mqtt_get_cmd_count(),
                  bat_buf,
                  chip_temp_c,
                  (unsigned long)i2c_err_cnt,

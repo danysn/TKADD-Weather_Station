@@ -1,4 +1,18 @@
-# Copy this file to sdkconfig.defaults.local and fill in your local Wi-Fi credentials.
+# Copy this file to sdkconfig.defaults.local and fill in your local credentials.
 # sdkconfig.defaults.local is git-ignored so secrets are never committed.
 CONFIG_TKADD_WIFI_SSID="YOUR_WIFI_SSID"
 CONFIG_TKADD_WIFI_PASSWORD="YOUR_WIFI_PASSWORD"
+
+# --- Option A: V2.1/V2.2 Local Mosquitto LAN Broker ---
+# CONFIG_TKADD_MQTT_ENABLE=y
+# CONFIG_TKADD_MQTT_BROKER_URI="mqtt://192.168.1.18:1883"
+# CONFIG_TKADD_MQTT_TOPIC_PREFIX="tkadd"
+
+# --- Option B: V2.3 EMQX Cloud Serverless (Free Tier, TLS 8883) ---
+CONFIG_TKADD_MQTT_ENABLE=y
+CONFIG_TKADD_MQTT_BROKER_URI="mqtts://YOUR_DEPLOYMENT.emqxsl.com:8883"
+CONFIG_TKADD_MQTT_USERNAME="tkadd-node1"
+CONFIG_TKADD_MQTT_PASSWORD="YOUR_EMQX_PASSWORD"
+CONFIG_TKADD_MQTT_TOPIC_PREFIX="tkadd"
+CONFIG_TKADD_MQTT_TLS_VERIFY_EMQX_CA=y
+CONFIG_TKADD_MQTT_CLIENT_ID_APPEND_MAC=n

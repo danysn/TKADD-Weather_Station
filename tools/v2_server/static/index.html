@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TKADD V2.3 — Cloud/LAN Telemetry & Remote Control</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #131c2e;
+      --card2: #18233a;
+      --txt: #e2e8f0;
+      --mut: #94a3b8;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --crit: #ef4444;
+      --acc: #38bdf8;
+      --bd: #24324d;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--txt);
+      padding: 14px;
+      line-height: 1.4;
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .hdr {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 12px 16px;
+    }
+    .title h1 { font-size: 1.15rem; font-weight: 700; letter-spacing: .2px; }
+    .title p { font-size: .8rem; color: var(--mut); margin-top: 2px; }
+    .meta { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; font-size: .78rem; }
+    .pill {
+      background: #1b2840; border: 1px solid var(--bd); border-radius: 999px;
+      padding: 4px 10px; white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .pill.ok { border-color: var(--ok); color: #86efac; }
+    .pill.warn { border-color: var(--warn); color: #fde047; }
+    .pill.crit { border-color: var(--crit); color: #fca5a5; }
+    .pill.acc { border-color: var(--acc); color: #7dd3fc; }
+    select, input {
+      background: #0f172a; color: var(--txt); border: 1px solid var(--bd);
+      border-radius: 8px; padding: 5px 9px; font-size: .8rem;
+    }
+    .panel {
+      background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 12px 16px;
+    }
+    .panel-h {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 8px; margin-bottom: 10px;
+    }
+    .panel-t { font-size: .84rem; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--mut); }
+    .ctrl-grid { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .ctrl-grp {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      background: var(--card2); border: 1px solid var(--bd); border-radius: 10px; padding: 8px 10px;
+    }
+    .ctrl-lbl { font-size: .76rem; color: var(--mut); font-weight: 600; margin-right: 4px; }
+    button {
+      background: #1e2d4a; color: var(--txt); border: 1px solid #33486e;
+      border-radius: 8px; padding: 5px 11px; font-size: .79rem; font-weight: 600;
+      cursor: pointer; transition: all .15s;
+    }
+    button:hover { background: #293d63; border-color: var(--acc); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.active { background: rgba(56,189,248,.18); border-color: var(--acc); color: #7dd3fc; }
+    button.primary { background: rgba(34,197,94,.18); border-color: var(--ok); color: #86efac; }
+    button.primary:hover { background: rgba(34,197,94,.28); }
+    .cmd-toast {
+      margin-top: 8px; font-size: .8rem; padding: 6px 10px; border-radius: 8px;
+      background: #0f172a; border: 1px solid var(--bd); color: var(--mut); min-height: 30px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .cmd-toast.ok { border-color: var(--ok); color: #86efac; }
+    .cmd-toast.err { border-color: var(--crit); color: #fca5a5; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .col { background: rgba(19,28,46,.55); border: 1px solid var(--bd); border-radius: 12px; padding: 12px; }
+    .col-h { font-size: .82rem; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--mut); margin-bottom: 10px; }
+    .cards { display: grid; gap: 10px; }
+    .card {
+      background: var(--card); border: 2px solid var(--bd); border-radius: 10px;
+      padding: 11px 14px; transition: border-color .25s;
+    }
+    .card.ok { border-color: var(--ok); }
+    .card.warn { border-color: var(--warn); }
+    .card.crit { border-color: var(--crit); }
+    .c-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
+    .c-lbl { font-size: .83rem; color: var(--mut); font-weight: 600; }
+    .badge { font-size: .68rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; }
+    .ok .badge { background: rgba(34,197,94,.16); color: #4ade80; }
+    .warn .badge { background: rgba(234,179,8,.16); color: #facc15; }
+    .crit .badge { background: rgba(239,68,68,.18); color: #f87171; }
+    .c-val { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .c-unit { font-size: .92rem; color: var(--mut); margin-left: 4px; font-weight: 500; }
+    .c-hint { font-size: .74rem; color: var(--mut); margin-top: 3px; }
+    .charts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .ch-card { background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 12px; }
+    .ch-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; gap: 6px; }
+    .ch-t { font-size: .84rem; font-weight: 700; }
+    .ch-mm { font-size: .71rem; color: var(--mut); font-variant-numeric: tabular-nums; }
+    canvas { width: 100%; height: 185px; display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--bd); font-variant-numeric: tabular-nums; }
+    th { color: var(--mut); font-weight: 600; font-size: .73rem; text-transform: uppercase; }
+    .st-tag { padding: 2px 7px; border-radius: 999px; font-size: .69rem; font-weight: 700; }
+    .st-ACK_OK { background: rgba(34,197,94,.16); color: #4ade80; }
+    .st-ACK_ERR, .st-TIMEOUT { background: rgba(239,68,68,.18); color: #f87171; }
+    .st-PENDING { background: rgba(234,179,8,.16); color: #facc15; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; color: #cbd5e1; }
+    button.danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.55); color: #fca5a5; }
+    button.danger:hover { background: rgba(239,68,68,.26); border-color: var(--crit); }
+    body.locked .wrap { filter: blur(6px); pointer-events: none; user-select: none; }
+    .pin-overlay {
+      position: fixed; inset: 0; z-index: 1000;
+      background: rgba(7, 11, 20, .82); backdrop-filter: blur(8px);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .pin-overlay.show { display: flex; }
+    .pin-card {
+      width: 100%; max-width: 390px; background: var(--card); border: 1px solid #2f4266;
+      border-radius: 16px; padding: 24px 22px; box-shadow: 0 20px 50px rgba(0,0,0,.55);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .pin-head { display: flex; align-items: center; gap: 10px; }
+    .pin-ico {
+      width: 40px; height: 40px; border-radius: 10px;
+      background: rgba(56,189,248,.14); border: 1px solid rgba(56,189,248,.35);
+      display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;
+    }
+    .pin-head h2 { font-size: 1.05rem; font-weight: 700; }
+    .pin-head p { font-size: .76rem; color: var(--mut); margin-top: 2px; }
+    .pin-desc { font-size: .81rem; color: #cbd5e1; line-height: 1.48; }
+    .pin-row { display: flex; gap: 8px; }
+    .pin-row input {
+      flex: 1; padding: 10px 12px; font-size: .95rem; letter-spacing: 1.5px;
+      background: #0b1220; border: 1px solid #33486e; border-radius: 9px;
+    }
+    .pin-row input:focus { outline: none; border-color: var(--acc); }
+    .pin-submit { width: 100%; padding: 10px 14px; font-size: .88rem; }
+    .pin-msg {
+      font-size: .78rem; min-height: 18px; color: #fca5a5;
+    }
+    .pin-msg.info { color: #7dd3fc; }
+    .pin-foot {
+      font-size: .72rem; color: var(--mut); border-top: 1px solid var(--bd); padding-top: 10px;
+    }
+    @media (max-width: 860px) {
+      .cols, .charts { grid-template-columns: 1fr; }
+      .c-val { font-size: 1.5rem; }
+    }
+  </style>
+</head>
+<body class="locked">
+  <!-- Session PIN Lock Overlay -->
+  <div class="pin-overlay" id="pin-overlay" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <form class="pin-card" id="pin-form" onsubmit="submitPin(event)">
+      <div class="pin-head">
+        <div class="pin-ico">&#128274;</div>
+        <div>
+          <h2 id="pin-title">TKADD V2.3 — Xác thực phiên</h2>
+          <p>Bảo vệ truy cập &amp; điều khiển từ xa</p>
+        </div>
+      </div>
+      <div class="pin-desc">
+        Nhập mã PIN để mở khóa bảng điều khiển. Bạn chỉ cần nhập <strong>1 lần</strong> trong phiên mở tab này; khi đóng tab hoặc bấm <strong>Khóa</strong> sẽ phải nhập lại PIN.
+      </div>
+      <div class="pin-row">
+        <input id="pin-input" type="password" autocomplete="off" spellcheck="false" placeholder="Nhập mã PIN..." required>
+        <button type="button" id="pin-toggle" onclick="togglePinVisibility()" title="Hiện/Ẩn mã PIN">&#128065;</button>
+      </div>
+      <button type="submit" class="primary pin-submit" id="pin-submit-btn">Mở khóa Dashboard</button>
+      <div class="pin-msg" id="pin-msg"></div>
+      <div class="pin-foot">
+        Mã PIN do bạn tự thiết lập qua biến môi trường <code>TKADD_DASHBOARD_PIN</code> trên Render hoặc tệp <code>.env.cloud</code> cục bộ.
+      </div>
+    </form>
+  </div>
+
+  <div class="wrap">
+    <!-- Header -->
+    <div class="hdr">
+      <div class="title">
+        <h1 id="h-title">TKADD V2.3 Dashboard</h1>
+        <p id="h-sub">ESP32-C3 &rarr; MQTT Broker &rarr; Python Subscriber (SQLite/Turso/CSV) &rarr; Dashboard</p>
+      </div>
+      <div class="meta">
+        <select id="sel-dev" title="Chọn thiết bị"></select>
+        <span class="pill" id="m-online">NODE: --</span>
+        <span class="pill" id="m-broker">BROKER: --</span>
+        <span class="pill acc" id="m-cadence">&Delta;t: --</span>
+        <span class="pill" id="m-mode">MODE: --</span>
+        <span class="pill" id="m-db">DB: --</span>
+        <span class="pill" id="m-bat">BAT: --</span>
+        <span class="pill" id="m-rssi">RSSI: --</span>
+        <button id="btn-lock" class="danger" style="display:none" onclick="lockSession()" title="Kết thúc phiên và khóa ngay bằng PIN">&#128274; Khóa</button>
+      </div>
+    </div>
+
+    <!-- 2-Way Remote Control Panel -->
+    <div class="panel">
+      <div class="panel-h">
+        <span class="panel-t">&#9881; Điều khiển từ xa 2 chiều (MQTT cmd &rarr; ESP32 &rarr; ack)</span>
+        <span style="font-size:.75rem;color:var(--mut)" id="m-seq-meta">seq: -- | cập nhật: --</span>
+      </div>
+      <div class="ctrl-grid">
+        <div class="ctrl-grp">
+          <span class="ctrl-lbl">Cây trồng:</span>
+          <button id="btn-crop-melon" onclick="sendCmd({crop:'melon'})">Dưa lưới</button>
+          <button id="btn-crop-strawberry" onclick="sendCmd({crop:'strawberry'})">Dâu tây</button>
+          <button id="btn-crop-vanilla" onclick="sendCmd({crop:'vanilla'})">Vani</button>
+        </div>
+
+        <div class="ctrl-grp">
+          <span class="ctrl-lbl">Chu kỳ gửi:</span>
+          <button id="btn-int-2000" onclick="sendCmd({interval_ms:2000})">2s</button>
+          <button id="btn-int-5000" onclick="sendCmd({interval_ms:5000})">5s</button>
+          <button id="btn-int-10000" onclick="sendCmd({interval_ms:10000})">10s</button>
+          <button id="btn-int-30000" onclick="sendCmd({interval_ms:30000})">30s</button>
+          <input id="inp-int" type="number" min="1000" max="60000" step="500" value="2000" style="width:82px" title="Chu kỳ (ms)">
+          <button onclick="applyCustomInterval()">Áp dụng</button>
+        </div>
+
+        <div class="ctrl-grp">
+          <span class="ctrl-lbl">Thao tác:</span>
+          <button class="primary" onclick="sendCmd({measure_now:true})">Đo ngay</button>
+          <button onclick="sendCmd({ping:true})">Ping</button>
+          <select id="sel-csv-range" title="Phạm vi xuất CSV">
+            <option value="15">CSV 15 phút</option>
+            <option value="60" selected>CSV 1 giờ</option>
+            <option value="1440">CSV 24 giờ</option>
+            <option value="0">CSV Toàn bộ</option>
+          </select>
+          <button onclick="downloadCsv()">&#11015; Tải CSV</button>
+        </div>
+      </div>
+      <div class="cmd-toast" id="cmd-toast">
+        <span>Sẵn sàng gửi lệnh từ xa tới ESP32-C3 qua MQTT Broker.</span>
+        <span id="cmd-rtt"></span>
+      </div>
+    </div>
+
+    <!-- 6 Metric Cards -->
+    <div class="cols">
+      <div class="col">
+        <div class="col-h">Tín hiệu cảm biến (AHT20 + BMP280)</div>
+        <div class="cards">
+          <div class="card" id="c-t">
+            <div class="c-top"><span class="c-lbl">Nhiệt độ (T)</span><span class="badge" id="b-t">--</span></div>
+            <div><span class="c-val" id="v-t">--</span><span class="c-unit">&deg;C</span></div>
+            <div class="c-hint" id="h-t">--</div>
+          </div>
+          <div class="card" id="c-rh">
+            <div class="c-top"><span class="c-lbl">Độ ẩm tương đối (RH)</span><span class="badge" id="b-rh">--</span></div>
+            <div><span class="c-val" id="v-rh">--</span><span class="c-unit">%RH</span></div>
+            <div class="c-hint" id="h-rh">--</div>
+          </div>
+          <div class="card" id="c-p">
+            <div class="c-top"><span class="c-lbl">Áp suất khí quyển (P)</span><span class="badge" id="b-p">--</span></div>
+            <div><span class="c-val" id="v-p">--</span><span class="c-unit">hPa</span></div>
+            <div class="c-hint" id="h-p">--</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="col-h">Đại lượng suy luận &amp; Môi trường nhà kính</div>
+        <div class="cards">
+          <div class="card" id="c-dew">
+            <div class="c-top"><span class="c-lbl">Điểm sương (Td)</span><span class="badge" id="b-dew">--</span></div>
+            <div><span class="c-val" id="v-dew">--</span><span class="c-unit">&deg;C</span></div>
+            <div class="c-hint" id="h-dew">--</div>
+          </div>
+          <div class="card" id="c-ah">
+            <div class="c-top"><span class="c-lbl">Độ ẩm tuyệt đối (AH)</span><span class="badge" id="b-ah">--</span></div>
+            <div><span class="c-val" id="v-ah">--</span><span class="c-unit">g/m&sup3;</span></div>
+            <div class="c-hint" id="h-ah">--</div>
+          </div>
+          <div class="card" id="c-vpd">
+            <div class="c-top"><span class="c-lbl">VPD (Thiếu hụt áp suất hơi) &amp; Độ cao</span><span class="badge" id="b-vpd">--</span></div>
+            <div>
+              <span class="c-val" id="v-vpd">--</span><span class="c-unit">kPa</span>
+              <span style="margin-left:14px;font-size:1rem;color:var(--mut)" id="v-alt">Alt -- m</span>
+            </div>
+            <div class="c-hint" id="h-vpd">--</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History Charts -->
+    <div class="panel">
+      <div class="panel-h">
+        <span class="panel-t" id="hist-title">&#128200; Biểu đồ lịch sử từ SQLite / Turso Cloud (Bền vững qua reset &amp; Deep Sleep)</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap" id="range-btns">
+          <button data-min="5" onclick="setRange(5)">5 phút</button>
+          <button data-min="15" class="active" onclick="setRange(15)">15 phút</button>
+          <button data-min="60" onclick="setRange(60)">1 giờ</button>
+          <button data-min="1440" onclick="setRange(1440)">24 giờ</button>
+          <button data-min="0" onclick="setRange(0)">Tất cả</button>
+        </div>
+      </div>
+      <div class="charts">
+        <div class="ch-card">
+          <div class="ch-top"><span class="ch-t">Nhiệt độ (&deg;C)</span><span class="ch-mm" id="mm-t">--</span></div>
+          <canvas id="g-t"></canvas>
+        </div>
+        <div class="ch-card">
+          <div class="ch-top"><span class="ch-t">Độ ẩm (%RH)</span><span class="ch-mm" id="mm-rh">--</span></div>
+          <canvas id="g-rh"></canvas>
+        </div>
+        <div class="ch-card">
+          <div class="ch-top"><span class="ch-t">Áp suất (hPa)</span><span class="ch-mm" id="mm-p">--</span></div>
+          <canvas id="g-p"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Command Audit Table -->
+    <div class="panel">
+      <div class="panel-h">
+        <span class="panel-t">&#128225; Nhật ký lệnh điều khiển 2 chiều (cmd &rarr; ack)</span>
+        <span style="font-size:.75rem;color:var(--mut)" id="cmd-db-note">Lưu trong bảng <code>cmd_log</code></span>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>cmd_id</th>
+              <th>Lệnh gửi (cmd)</th>
+              <th>Trạng thái</th>
+              <th>RTT</th>
+              <th>Phản hồi ESP32</th>
+            </tr>
+          </thead>
+          <tbody id="cmd-tbody">
+            <tr><td colspan="6" style="color:var(--mut)">Chưa có lệnh nào được gửi.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SESSION_KEY = 'tkadd_session_token';
+    let activeDevice = 'tkadd-node1';
+    let historyMinutes = 15;
+    let lastOverview = null;
+    let lastHistory = [];
+    let pinRequired = false;
+    let isUnlocked = false;
+    let pollTimer = null;
+    let isRefreshing = false;
+
+    function escHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function getSessionToken() {
+      try { return sessionStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; }
+    }
+
+    function setSessionToken(tok) {
+      try {
+        if (tok) sessionStorage.setItem(SESSION_KEY, tok);
+        else sessionStorage.removeItem(SESSION_KEY);
+      } catch (e) {}
+    }
+
+    function authHeaders(extra = {}) {
+      const h = { ...extra };
+      const tok = getSessionToken();
+      if (tok) h['X-TKADD-Session'] = tok;
+      return h;
+    }
+
+    function stopPolling() {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function startPolling() {
+      stopPolling();
+      pollTimer = setInterval(refreshAll, 2000);
+    }
+
+    function showPinLock(message = '', isInfo = false) {
+      isUnlocked = false;
+      stopPolling();
+      document.body.classList.add('locked');
+      document.getElementById('pin-overlay').classList.add('show');
+      document.getElementById('btn-lock').style.display = 'none';
+      const msgEl = document.getElementById('pin-msg');
+      msgEl.className = isInfo ? 'pin-msg info' : 'pin-msg';
+      msgEl.textContent = message;
+      const inp = document.getElementById('pin-input');
+      inp.value = '';
+      setTimeout(() => inp.focus(), 50);
+    }
+
+    function hidePinLock() {
+      isUnlocked = true;
+      document.body.classList.remove('locked');
+      document.getElementById('pin-overlay').classList.remove('show');
+      document.getElementById('pin-msg').textContent = '';
+      document.getElementById('btn-lock').style.display = pinRequired ? '' : 'none';
+    }
+
+    function resetSensitiveDisplay() {
+      lastOverview = null;
+      lastHistory = [];
+      document.title = 'TKADD V2.3 — Cloud/LAN Telemetry & Remote Control';
+      document.getElementById('h-title').textContent = 'TKADD V2.3 Dashboard';
+      document.getElementById('h-sub').textContent =
+        'ESP32-C3 → MQTT Broker → Python Subscriber (SQLite/Turso/CSV) → Dashboard';
+      const pillDefaults = {
+        'm-online': ['NODE: --', 'pill'],
+        'm-broker': ['BROKER: --', 'pill'],
+        'm-cadence': ['Δt: --', 'pill acc'],
+        'm-mode': ['MODE: --', 'pill'],
+        'm-db': ['DB: --', 'pill'],
+        'm-bat': ['BAT: --', 'pill'],
+        'm-rssi': ['RSSI: --', 'pill'],
+      };
+      Object.entries(pillDefaults).forEach(([id, [txt, cls]]) => {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = txt; el.className = cls; }
+      });
+      document.getElementById('m-seq-meta').textContent = 'seq: -- | cập nhật: --';
+      document.getElementById('v-alt').textContent = 'Alt -- m';
+      const toast = document.getElementById('cmd-toast');
+      toast.className = 'cmd-toast';
+      toast.firstElementChild.textContent = 'Phiên đã khóa.';
+      document.getElementById('cmd-rtt').textContent = '';
+      ['t', 'rh', 'p', 'dew', 'ah', 'vpd'].forEach(k => {
+        const c = document.getElementById('c-' + k);
+        const v = document.getElementById('v-' + k);
+        const b = document.getElementById('b-' + k);
+        const h = document.getElementById('h-' + k);
+        if (c) c.className = 'card';
+        if (v) v.textContent = '--';
+        if (b) b.textContent = '--';
+        if (h) h.textContent = '--';
+      });
+      ['g-t', 'g-rh', 'g-p'].forEach(cid => {
+        const cv = document.getElementById(cid);
+        if (cv) {
+          const ctx = cv.getContext('2d');
+          if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+        }
+      });
+      ['mm-t', 'mm-rh', 'mm-p'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = '--';
+      });
+      document.getElementById('cmd-tbody').innerHTML =
+        '<tr><td colspan="6" style="color:var(--mut)">Phiên đã khóa.</td></tr>';
+    }
+
+    function togglePinVisibility() {
+      const inp = document.getElementById('pin-input');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+      inp.focus();
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = authHeaders(opts.headers || {});
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401 && pinRequired) {
+        setSessionToken('');
+        if (isUnlocked) {
+          resetSensitiveDisplay();
+          showPinLock('Phiên đã hết hạn — vui lòng nhập lại mã PIN.');
+        }
+      }
+      return res;
+    }
+
+    async function submitPin(event) {
+      event.preventDefault();
+      const inp = document.getElementById('pin-input');
+      const btn = document.getElementById('pin-submit-btn');
+      const msgEl = document.getElementById('pin-msg');
+      const pin = inp.value.trim();
+      if (!pin) {
+        msgEl.className = 'pin-msg';
+        msgEl.textContent = 'Vui lòng nhập mã PIN.';
+        return;
+      }
+      btn.disabled = true;
+      msgEl.className = 'pin-msg info';
+      msgEl.textContent = 'Đang xác thực...';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          if (data.token) setSessionToken(data.token);
+          hidePinLock();
+          await refreshAll();
+          startPolling();
+        } else {
+          msgEl.className = 'pin-msg';
+          msgEl.textContent = data.error || 'Mã PIN không đúng.';
+          inp.select();
+        }
+      } catch (err) {
+        msgEl.className = 'pin-msg';
+        msgEl.textContent = 'Không thể kết nối tới máy chủ để xác thực.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function lockSession() {
+      const tok = getSessionToken();
+      setSessionToken('');
+      resetSensitiveDisplay();
+      showPinLock('Phiên đã được khóa. Nhập lại mã PIN để tiếp tục.', true);
+      if (tok) {
+        try {
+          await fetch('/api/auth/logout', {
+            method: 'POST',
+            headers: { 'X-TKADD-Session': tok }
+          });
+        } catch (e) {}
+      }
+    }
+
+    async function checkAuthAndBoot() {
+      try {
+        const res = await fetch('/api/auth/status', { headers: authHeaders() });
+        if (!res.ok) throw new Error('status error');
+        const st = await res.json();
+        pinRequired = Boolean(st.pin_required);
+        if (!pinRequired || st.authenticated) {
+          hidePinLock();
+          await refreshAll();
+          startPolling();
+        } else {
+          setSessionToken('');
+          showPinLock('');
+        }
+      } catch (err) {
+        // Fallback: retry boot shortly if server is waking up (e.g. Render cold start)
+        setTimeout(checkAuthAndBoot, 1500);
+      }
+    }
+
+    function setLv(id, lv, txt) {
+      const c = document.getElementById('c-' + id);
+      const b = document.getElementById('b-' + id);
+      c.className = 'card ' + lv;
+      b.textContent = txt;
+    }
+
+    function rngLv(v, o1, o2, w1, w2) {
+      if (v >= o1 && v <= o2) return ['ok', 'Tối ưu'];
+      if (v >= w1 && v <= w2) return ['warn', 'Cảnh báo'];
+      return ['crit', 'Nguy hiểm'];
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return '--';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso.slice(11, 19);
+      return d.toLocaleTimeString('vi-VN', { hour12: false });
+    }
+
+    function drawChart(cid, mmId, pts, key, col, dec, minSpan, optMin, optMax) {
+      const cv = document.getElementById(cid);
+      const ctx = cv.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      const w = cv.clientWidth || 320;
+      const h = cv.clientHeight || 185;
+      cv.width = w * dpr;
+      cv.height = h * dpr;
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const valid = pts.filter(p => p[key] !== null && p[key] !== undefined);
+      if (valid.length < 2) {
+        document.getElementById(mmId).textContent = 'Đang chờ thêm mẫu...';
+        return;
+      }
+
+      const arr = valid.map(p => Number(p[key]));
+      const dMin = Math.min(...arr);
+      const dMax = Math.max(...arr);
+      const avg = arr.reduce((a, b) => a + b, 0) / arr.length;
+      document.getElementById(mmId).textContent =
+        `Min ${dMin.toFixed(dec)} | Avg ${avg.toFixed(dec)} | Max ${dMax.toFixed(dec)} (${valid.length} mẫu)`;
+
+      const span = Math.max(dMax - dMin, minSpan);
+      const mid = (dMin + dMax) / 2;
+      const mn = mid - span / 2;
+      const mx = mid + span / 2;
+      const pL = 48, pR = 12, pT = 12, pB = 24, pw = w - pL - pR, ph = h - pT - pB;
+
+      ctx.font = '10px system-ui, sans-serif';
+      for (let i = 0; i <= 2; i++) {
+        const y = pT + ph * i / 2;
+        const val = mx - (mx - mn) * i / 2;
+        ctx.strokeStyle = '#1f2d45';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(pL, y); ctx.lineTo(w - pR, y); ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.fillText(val.toFixed(span >= 20 ? 0 : (span >= 5 ? 1 : dec)), pL - 6, y);
+      }
+
+      // Real timestamps on X-axis (start, middle, end)
+      const idxs = [0, Math.floor((valid.length - 1) / 2), valid.length - 1];
+      idxs.forEach((idx, k) => {
+        const x = pL + pw * idx / (valid.length - 1);
+        ctx.strokeStyle = '#182338';
+        ctx.beginPath(); ctx.moveTo(x, pT); ctx.lineTo(x, pT + ph); ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = k === 0 ? 'left' : (k === 2 ? 'right' : 'center');
+        ctx.textBaseline = 'top';
+        ctx.fillText(fmtTime(valid[idx].received_at), x, pT + ph + 6);
+      });
+
+      // Optimal crop bounds + Avg dashed line
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      [optMin, optMax].forEach(ov => {
+        if (ov >= mn && ov <= mx) {
+          const oy = pT + ph * (1 - (ov - mn) / (mx - mn));
+          ctx.strokeStyle = 'rgba(34,197,94,0.45)';
+          ctx.beginPath(); ctx.moveTo(pL, oy); ctx.lineTo(w - pR, oy); ctx.stroke();
+        }
+      });
+      const ay = pT + ph * (1 - (avg - mn) / (mx - mn));
+      ctx.strokeStyle = 'rgba(226,232,240,0.4)';
+      ctx.beginPath(); ctx.moveTo(pL, ay); ctx.lineTo(w - pR, ay); ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+      ctx.fillText('Avg ' + avg.toFixed(dec), pL + 4, Math.max(pT + 10, ay - 2));
+
+      // Data polyline
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = pL + pw * i / (arr.length - 1);
+        const y = pT + ph * (1 - (v - mn) / (mx - mn));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      const lx = pL + pw;
+      const ly = pT + ph * (1 - (arr[arr.length - 1] - mn) / (mx - mn));
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function renderOverview(ov) {
+      lastOverview = ov;
+      const sel = document.getElementById('sel-dev');
+      const curOpts = Array.from(sel.options).map(o => o.value);
+      if (JSON.stringify(curOpts) !== JSON.stringify(ov.devices)) {
+        sel.innerHTML = '';
+        ov.devices.forEach(dev => {
+          const opt = document.createElement('option');
+          opt.value = dev; opt.textContent = dev;
+          if (dev === ov.device_id) opt.selected = true;
+          sel.appendChild(opt);
+        });
+      }
+
+      const cr = ov.crop_profile;
+      const st = ov.status || {};
+      const d = ov.latest;
+
+      const dbBackendTxt = ov.db_backend === 'turso' ? 'Turso Cloud SQLite' : 'SQLite cục bộ';
+      document.title = `TKADD V2.3 — ${cr.name}`;
+      document.getElementById('h-title').textContent = `TKADD Greenhouse — ${cr.name}`;
+      document.getElementById('h-sub').textContent =
+        `${cr.compat} · Broker ${ov.broker.host}:${ov.broker.port} (${ov.broker.tls ? 'CLOUD TLS' : 'LAN TCP'}) · ${dbBackendTxt}`;
+      const histTitle = document.getElementById('hist-title');
+      if (histTitle) histTitle.textContent = `📈 Biểu đồ lịch sử từ ${dbBackendTxt} (Bền vững qua reset & Deep Sleep)`;
+      const cmdNote = document.getElementById('cmd-db-note');
+      if (cmdNote) cmdNote.innerHTML = `Lưu trong bảng ${escHtml(dbBackendTxt)} <code>cmd_log</code>`;
+
+      // Online / LWT status pill
+      const onEl = document.getElementById('m-online');
+      if (st.online === 1) {
+        onEl.textContent = `ONLINE (${st.ip || 'Wi-Fi'})`;
+        onEl.className = 'pill ok';
+      } else if (st.online === 0) {
+        onEl.textContent = 'OFFLINE (LWT)';
+        onEl.className = 'pill crit';
+      } else {
+        onEl.textContent = 'CHỜ THIẾT BỊ';
+        onEl.className = 'pill warn';
+      }
+
+      // Broker pill
+      const brEl = document.getElementById('m-broker');
+      if (ov.broker.connected) {
+        brEl.textContent = ov.broker.tls ? `CLOUD TLS :${ov.broker.port}` : `LAN :${ov.broker.port}`;
+        brEl.className = 'pill ok';
+      } else {
+        brEl.textContent = 'BROKER: MẤT KẾT NỐI';
+        brEl.className = 'pill crit';
+      }
+
+      // Cadence Δt pill (crucial for distinguishing 2s awake vs 10s sleep!)
+      const cfgIntS = st.interval_ms ? (st.interval_ms / 1000).toFixed(1).replace(/\.0$/, '') : (d && d.interval_ms ? (d.interval_ms / 1000).toFixed(1).replace(/\.0$/, '') : '--');
+      const dtTxt = ov.avg_delta_s !== null ? `${ov.avg_delta_s.toFixed(1)}s` : '--';
+      document.getElementById('m-cadence').textContent = `Δt thực: ${dtTxt} (đặt ${cfgIntS}s)`;
+
+      const mode = st.mode || (d && d.mode) || '--';
+      const modeEl = document.getElementById('m-mode');
+      modeEl.textContent = `MODE: ${mode}`;
+      modeEl.className = mode === 'LOGGER' ? 'pill warn' : 'pill acc';
+
+      const dbEl = document.getElementById('m-db');
+      if (ov.db_backend === 'turso') {
+        dbEl.textContent = `Turso Cloud: ${ov.total_samples} mẫu`;
+        dbEl.className = 'pill acc';
+      } else {
+        const kb = ov.db_size_bytes != null ? (ov.db_size_bytes / 1024).toFixed(0) : '0';
+        dbEl.textContent = `SQLite: ${ov.total_samples} mẫu (${kb} KB)`;
+        dbEl.className = 'pill';
+      }
+
+      // Highlight active crop & interval buttons
+      ['melon', 'strawberry', 'vanilla'].forEach(k => {
+        const b = document.getElementById('btn-crop-' + k);
+        if (b) b.classList.toggle('active', k === cr.key);
+      });
+      const curInt = st.interval_ms || (d && d.interval_ms) || 0;
+      [2000, 5000, 10000, 30000].forEach(ms => {
+        const b = document.getElementById('btn-int-' + ms);
+        if (b) b.classList.toggle('active', ms === curInt);
+      });
+
+      if (!d) return;
+
+      document.getElementById('m-seq-meta').textContent =
+        `seq: #${d.seq} | nhận lúc: ${fmtTime(d.received_at)} (${ov.age_s}s trước) | trend: ${d.trend || '--'}`;
+
+      const bEl = document.getElementById('m-bat');
+      if (d.bat_valid) {
+        bEl.textContent = `BAT: ${d.soc}% (${(d.vbat_mv / 1000).toFixed(2)}V)`;
+        bEl.className = d.vbat_mv <= 3400 ? 'pill crit' : (d.vbat_mv <= 3500 ? 'pill warn' : 'pill ok');
+      } else {
+        bEl.textContent = 'BAT: USB / N/A';
+        bEl.className = 'pill';
+      }
+
+      const rEl = document.getElementById('m-rssi');
+      if (d.rssi === null || d.rssi <= -127) {
+        rEl.textContent = 'RSSI: --'; rEl.className = 'pill crit';
+      } else {
+        rEl.textContent = `RSSI: ${d.rssi} dBm`;
+        rEl.className = d.rssi < -80 ? 'pill crit' : (d.rssi < -70 ? 'pill warn' : 'pill ok');
+      }
+
+      // Metric values + color thresholds (handle nullable sensor fields safely)
+      const fmt2 = v => (v !== null && v !== undefined && !isNaN(Number(v))) ? Number(v).toFixed(2) : '--';
+      document.getElementById('v-t').textContent = fmt2(d.temp_c);
+      document.getElementById('v-rh').textContent = fmt2(d.rh);
+      document.getElementById('v-p').textContent = fmt2(d.press_hpa);
+      document.getElementById('v-dew').textContent = fmt2(d.dew_c);
+      document.getElementById('v-ah').textContent = fmt2(d.ah_gm3);
+      document.getElementById('v-vpd').textContent = fmt2(d.vpd_kpa);
+      document.getElementById('v-alt').textContent =
+        (d.alt_m !== null && d.alt_m !== undefined) ? `Alt ${Number(d.alt_m).toFixed(1)} m` : 'Alt -- m';
+
+      document.getElementById('h-t').textContent =
+        `Tối ưu ${cr.name}: ${cr.t[0]}–${cr.t[1]}°C | Cảnh báo: ${cr.t[2]}–${cr.t[0]} / ${cr.t[1]}–${cr.t[3]}°C`;
+      document.getElementById('h-rh').textContent =
+        `Tối ưu ${cr.name}: ${cr.rh[0]}–${cr.rh[1]}% | Cảnh báo: ${cr.rh[2]}–${cr.rh[0]} / ${cr.rh[1]}–${cr.rh[3]}%`;
+      document.getElementById('h-p').textContent =
+        `Ổn định: ${cr.p[0]}–${cr.p[1]} hPa | Xu hướng 3h: ${d.trend || '--'}`;
+      const hasDew = d.temp_c !== null && d.temp_c !== undefined && d.dew_c !== null && d.dew_c !== undefined;
+      const dt = hasDew ? (Number(d.temp_c) - Number(d.dew_c)) : null;
+      document.getElementById('h-dew').textContent = hasDew
+        ? `T − Td = ${dt.toFixed(2)}°C (≥${cr.dew[0]}°C an toàn | <${cr.dew[1]}°C nguy cơ đọng sương)`
+        : `Ngưỡng an toàn: T − Td ≥${cr.dew[0]}°C | <${cr.dew[1]}°C nguy cơ đọng sương`;
+      document.getElementById('h-ah').textContent =
+        `Tối ưu ${cr.name}: ${cr.ah[0]}–${cr.ah[1]} g/m³ | Cảnh báo: ${cr.ah[2]}–${cr.ah[0]} / ${cr.ah[1]}–${cr.ah[3]}`;
+      document.getElementById('h-vpd').textContent =
+        `Tối ưu ${cr.name}: ${cr.vpd[0]}–${cr.vpd[1]} kPa (cao quá dễ héo, thấp quá dễ nấm mốc)`;
+
+      if (d.temp_c != null) { let r = rngLv(d.temp_c, cr.t[0], cr.t[1], cr.t[2], cr.t[3]); setLv('t', r[0], r[1]); }
+      if (d.rh != null) { let r = rngLv(d.rh, cr.rh[0], cr.rh[1], cr.rh[2], cr.rh[3]); setLv('rh', r[0], r[1]); }
+      if (d.press_hpa != null) { let r = rngLv(d.press_hpa, cr.p[0], cr.p[1], cr.p[2], cr.p[3]); setLv('p', r[0], r[1]); }
+      if (dt !== null) {
+        if (dt >= cr.dew[0]) setLv('dew', 'ok', 'Tối ưu');
+        else if (dt >= cr.dew[1]) setLv('dew', 'warn', 'Cảnh báo');
+        else setLv('dew', 'crit', 'Đọng sương');
+      }
+      if (d.ah_gm3 != null) { let r = rngLv(d.ah_gm3, cr.ah[0], cr.ah[1], cr.ah[2], cr.ah[3]); setLv('ah', r[0], r[1]); }
+      if (d.vpd_kpa != null) {
+        let r = rngLv(d.vpd_kpa, cr.vpd[0], cr.vpd[1], cr.vpd[2], cr.vpd[3]); setLv('vpd', r[0], r[1]);
+      }
+    }
+
+    function renderCharts() {
+      if (!lastOverview) return;
+      const cr = lastOverview.crop_profile;
+      drawChart('g-t', 'mm-t', lastHistory, 'temp_c', '#f97316', 2, 2.0, cr.t[0], cr.t[1]);
+      drawChart('g-rh', 'mm-rh', lastHistory, 'rh', '#38bdf8', 2, 5.0, cr.rh[0], cr.rh[1]);
+      drawChart('g-p', 'mm-p', lastHistory, 'press_hpa', '#a78bfa', 2, 2.0, cr.p[0], cr.p[1]);
+    }
+
+    function renderCommands(cmds) {
+      const tb = document.getElementById('cmd-tbody');
+      if (!cmds || cmds.length === 0) {
+        tb.innerHTML = '<tr><td colspan="6" style="color:var(--mut)">Chưa có lệnh nào được gửi.</td></tr>';
+        return;
+      }
+      tb.innerHTML = cmds.map(c => `
+        <tr>
+          <td>${escHtml(fmtTime(c.sent_at))}</td>
+          <td><code>${escHtml(c.cmd_id)}</code></td>
+          <td><code>${escHtml(c.payload_json)}</code></td>
+          <td><span class="st-tag st-${escHtml(c.status)}">${escHtml(c.status)}</span></td>
+          <td>${c.rtt_ms !== null && c.rtt_ms !== undefined ? Number(c.rtt_ms).toFixed(1) + ' ms' : '--'}</td>
+          <td>${escHtml(c.ack_msg || '--')}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function sendCmd(fields) {
+      if (!isUnlocked) return;
+      const toast = document.getElementById('cmd-toast');
+      const rttEl = document.getElementById('cmd-rtt');
+      toast.className = 'cmd-toast';
+      toast.firstElementChild.textContent = `Đang gửi lệnh ${JSON.stringify(fields)} tới ${activeDevice}...`;
+      rttEl.textContent = '';
+
+      try {
+        const res = await apiFetch('/api/cmd', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device_id: activeDevice, ...fields })
+        });
+        if (res.status === 401) return;
+        const data = await res.json();
+        if (data.ok) {
+          toast.className = 'cmd-toast ok';
+          toast.firstElementChild.textContent =
+            `ACK OK [${data.cmd_id}]: ${data.ack.msg} | crop=${data.ack.crop}, interval=${data.ack.interval_ms}ms`;
+          rttEl.textContent = data.rtt_ms != null ? `RTT: ${data.rtt_ms} ms` : '';
+        } else {
+          toast.className = 'cmd-toast err';
+          toast.firstElementChild.textContent =
+            `Lỗi [${data.cmd_id || '-'}]: ${data.error || (data.ack && data.ack.msg) || 'Thất bại'}`;
+          rttEl.textContent = data.rtt_ms != null ? `RTT: ${data.rtt_ms} ms` : '';
+        }
+      } catch (err) {
+        toast.className = 'cmd-toast err';
+        toast.firstElementChild.textContent = `Lỗi kết nối Dashboard API: ${err}`;
+      }
+      await refreshAll();
+    }
+
+    function applyCustomInterval() {
+      const v = parseInt(document.getElementById('inp-int').value, 10);
+      if (isNaN(v) || v < 1000 || v > 60000) {
+        alert('Chu kỳ phải nằm trong 1000..60000 ms');
+        return;
+      }
+      sendCmd({ interval_ms: v });
+    }
+
+    function setRange(minutes) {
+      historyMinutes = minutes;
+      document.querySelectorAll('#range-btns button').forEach(b => {
+        b.classList.toggle('active', Number(b.dataset.min) === minutes);
+      });
+      refreshHistory();
+    }
+
+    async function downloadCsv() {
+      if (!isUnlocked) return;
+      const mins = document.getElementById('sel-csv-range').value;
+      const url = `/api/export.csv?device=${encodeURIComponent(activeDevice)}&minutes=${mins}`;
+      try {
+        const res = await apiFetch(url);
+        if (res.status === 401) return;
+        if (!res.ok) {
+          const toast = document.getElementById('cmd-toast');
+          toast.className = 'cmd-toast err';
+          toast.firstElementChild.textContent = `Không thể xuất CSV (HTTP ${res.status}).`;
+          return;
+        }
+        const blob = await res.blob();
+        const cd = res.headers.get('Content-Disposition') || '';
+        const match = cd.match(/filename="([^"]+)"/);
+        const filename = match ? match[1] : `${activeDevice}_${mins > 0 ? mins + 'm' : 'all'}.csv`;
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+      } catch (err) {
+        alert('Không thể tải tệp CSV: ' + err);
+      }
+    }
+
+    async function refreshHistory() {
+      if (!isUnlocked) return;
+      try {
+        const r = await apiFetch(`/api/history?device=${encodeURIComponent(activeDevice)}&minutes=${historyMinutes}&limit=300`);
+        if (r.ok) {
+          const data = await r.json();
+          lastHistory = data.points || [];
+          renderCharts();
+        }
+      } catch (e) {}
+    }
+
+    async function refreshAll() {
+      if (!isUnlocked || isRefreshing) return;
+      isRefreshing = true;
+      try {
+        const [ovRes, cmdRes] = await Promise.all([
+          apiFetch(`/api/overview?device=${encodeURIComponent(activeDevice)}`),
+          apiFetch(`/api/commands?device=${encodeURIComponent(activeDevice)}&limit=10`),
+        ]);
+        if (ovRes.ok) renderOverview(await ovRes.json());
+        if (cmdRes.ok) renderCommands((await cmdRes.json()).commands);
+        await refreshHistory();
+      } catch (e) {
+      } finally {
+        isRefreshing = false;
+      }
+    }
+
+    document.getElementById('sel-dev').addEventListener('change', e => {
+      activeDevice = e.target.value;
+      refreshAll();
+    });
+    window.addEventListener('resize', renderCharts);
+
+    checkAuthAndBoot();
+  </script>
+</body>
+</html>

@@ -30,6 +30,7 @@ static uint16_t COL_CRIT;
 static uint16_t COL_ACCENT;
 
 static bool s_ui_ready = false;
+static crop_id_t s_last_crop_id = CROP_COUNT;
 
 /* Cached strings & colors for zero-flicker partial redraw */
 typedef struct {
@@ -178,6 +179,23 @@ static void format_header_title(const char *name, char out[HEADER_TITLE_MAX_CHAR
     out[HEADER_TITLE_MAX_CHARS] = '\0';
 }
 
+static void draw_crop_labels(const crop_profile_t *crop)
+{
+    char lbl_t[32];
+    snprintf(lbl_t, sizeof(lbl_t), "TEMP (%.0f-%.0f`C)    ", crop->t_opt_min, crop->t_opt_max);
+    st7789_draw_text(14, 44, lbl_t, COL_MUTED, COL_CARD, 1);
+
+    char lbl_rh[32];
+    snprintf(lbl_rh, sizeof(lbl_rh), "HUMID (%.0f-%.0f%%RH)  ", crop->rh_opt_min, crop->rh_opt_max);
+    st7789_draw_text(14, 104, lbl_rh, COL_MUTED, COL_CARD, 1);
+
+    char lbl_ah_raw[20];
+    snprintf(lbl_ah_raw, sizeof(lbl_ah_raw), "g/m3 (%.0f-%.0f)", crop->ah_opt_min, crop->ah_opt_max);
+    char lbl_ah[20];
+    snprintf(lbl_ah, sizeof(lbl_ah), "%-15s", lbl_ah_raw);
+    st7789_draw_text(129, 249, lbl_ah, COL_MUTED, COL_CARD, 1);
+}
+
 esp_err_t tkadd_ui_init(const st7789_config_t *lcd_cfg)
 {
     esp_err_t err = st7789_init(lcd_cfg);
@@ -217,14 +235,10 @@ esp_err_t tkadd_ui_init(const st7789_config_t *lcd_cfg)
     draw_if_changed(8, 9, title_buf, &s_c_title, COL_ACCENT, COL_CARD, 2);
 
     /* Card 1: Temperature (dynamic crop range label) */
-    char lbl_t[32];
-    snprintf(lbl_t, sizeof(lbl_t), "TEMP (%.0f-%.0f`C)", crop->t_opt_min, crop->t_opt_max);
-    draw_card_frame(6, 38, 228, 54, lbl_t);
+    draw_card_frame(6, 38, 228, 54, NULL);
 
     /* Card 2: Humidity (dynamic crop range label) */
-    char lbl_rh[32];
-    snprintf(lbl_rh, sizeof(lbl_rh), "HUMID (%.0f-%.0f%%RH)", crop->rh_opt_min, crop->rh_opt_max);
-    draw_card_frame(6, 98, 228, 54, lbl_rh);
+    draw_card_frame(6, 98, 228, 54, NULL);
 
     /* Card 3: Pressure + 3h Trend (full width) */
     draw_card_frame(6, 158, 228, 48, "PRESSURE & 3H TREND");
@@ -232,9 +246,8 @@ esp_err_t tkadd_ui_init(const st7789_config_t *lcd_cfg)
     /* Row 4: Dew Point (left) + Absolute Humidity (right) */
     draw_card_frame(6, 212, 111, 50, "DEW PT");
     draw_card_frame(123, 212, 111, 50, "ABS HUM");
-    char lbl_ah[20];
-    snprintf(lbl_ah, sizeof(lbl_ah), "g/m3 (%.0f-%.0f)", crop->ah_opt_min, crop->ah_opt_max);
-    st7789_draw_text(129, 249, lbl_ah, COL_MUTED, COL_CARD, 1);
+    draw_crop_labels(crop);
+    s_last_crop_id = crop->id;
 
     /* Row 5: Altitude + Event status strip */
     draw_card_frame(6, 268, 228, 23, NULL);
@@ -266,6 +279,11 @@ esp_err_t tkadd_ui_update(const env_sample_t *filt,
     }
 
     const crop_profile_t *crop = crop_profile_get_active();
+    if (crop->id != s_last_crop_id) {
+        draw_crop_labels(crop);
+        s_lv_t = s_lv_rh = s_lv_p = s_lv_dew = s_lv_ah = LV_NONE;
+        s_last_crop_id = crop->id;
+    }
 
     float t_c = filt->temp_c_x100 / 100.0f;
     float rh  = filt->rh_x100 / 100.0f;

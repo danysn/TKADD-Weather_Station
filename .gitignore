@@ -1,21 +1,51 @@
-# ESP-IDF build & local config
+# ESP-IDF build & local config (contains personal Wi-Fi / MQTT credentials)
 build/
 sdkconfig
 sdkconfig.old
 sdkconfig.defaults.local
+sdkconfig.defaults.*.local
 dependencies.lock
 managed_components/
 backup_s3/
 image
 
-
-# Logs & temporary capture data
+# Logs, temporary captures & local SQLite databases
 *.log
 *.csv
 !docs/*.csv
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
 
-# IDE / OS
+# Local Python virtualenv, secrets & private cloud credentials
+.venv/
+tools/v2_server/data/
+.env
+.env.*
+!.env*.example
+tools/v2_server/.env*
+!tools/v2_server/.env.cloud.example
+*.key
+*-priv.pem
+*.p12
+*.pfx
+*.secret
+*.token
+*secrets*.json
+*credentials*.json
+
+# Local tunnel binaries & configs (never commit large/personal binaries)
+cloudflared
+.cloudflared/
+
+# IDE / OS / Python caches
 .vscode/
 .DS_Store
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/

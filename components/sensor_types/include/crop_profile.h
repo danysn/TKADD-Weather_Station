@@ -1,6 +1,7 @@
 #ifndef CROP_PROFILE_H
 #define CROP_PROFILE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include "sdkconfig.h"
 
@@ -108,10 +109,20 @@ static inline const crop_profile_t *crop_profile_get(crop_id_t id)
     return &CROP_PROFILES[id];
 }
 
-static inline const crop_profile_t *crop_profile_get_active(void)
-{
-    return crop_profile_get(crop_profile_default_id());
-}
+/**
+ * @brief Return currently active greenhouse crop profile (runtime-switchable via MQTT).
+ */
+const crop_profile_t *crop_profile_get_active(void);
+
+/**
+ * @brief Switch active crop profile by enum ID.
+ */
+bool crop_profile_set_active(crop_id_t id);
+
+/**
+ * @brief Switch active crop profile by machine key ("melon", "strawberry", "vanilla").
+ */
+bool crop_profile_set_by_key(const char *key);
 
 #ifdef __cplusplus
 }
