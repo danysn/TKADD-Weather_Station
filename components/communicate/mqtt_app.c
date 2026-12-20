@@ -59,6 +59,11 @@ static bool s_measure_now_pending = false;
 static uint32_t s_pub_count = 0;
 static uint32_t s_cmd_count = 0;
 
+/* Last PUBACKed QoS1 msg_ids (ring), written by MQTT task, read by communicate_mqtt_wait_puback() */
+#define PUBACK_RING_LEN 16
+static volatile int s_acked_ids[PUBACK_RING_LEN];
+static volatile uint32_t s_acked_head = 0;
+
 /* --------------------------------------------------------------------------
  * Minimal zero-heap flat JSON value extractors for remote cmd payloads
  * -------------------------------------------------------------------------- */
@@ -387,6 +392,10 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
             s_mqtt_connected = false;
             ESP_LOGW(TAG, "MQTT disconnected (auto-reconnect enabled)");
             break;
+        case MQTT_EVENT_PUBLISHED:
+            s_acked_ids[s_acked_head % PUBACK_RING_LEN] = event->msg_id;
+            s_acked_head++;
+            break;
         case MQTT_EVENT_SUBSCRIBED:
             ESP_LOGI(TAG, "MQTT_EVENT_SUBSCRIBED (msg_id=%d)", event->msg_id);
             break;
@@ -539,6 +548,12 @@ esp_err_t communicate_mqtt_init(const char *mode_str)
         s_mode_str[sizeof(s_mode_str) - 1] = '\0';
     }
 
+    /* New client => msg_ids restart at 1: forget PUBACKs of any previous session */
+    for (int i = 0; i < PUBACK_RING_LEN; i++) {
+        s_acked_ids[i] = 0;
+    }
+    s_acked_head = 0;
+
 #ifdef CONFIG_TKADD_MQTT_CLIENT_ID_APPEND_MAC
     uint8_t mac[6] = {0};
     esp_efuse_mac_get_default(mac);
@@ -643,6 +658,10 @@ esp_err_t communicate_mqtt_deinit(void)
         esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, s_ip_event_inst);
         s_ip_event_inst = NULL;
     }
+    /* mqtt_startup_task (SNTP wait <= 6 s) must finish before the client is destroyed */
+    for (int i = 0; i < 80 && s_start_task_running; i++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
     if (s_client != NULL) {
         if (s_client_started) {
             esp_mqtt_client_stop(s_client);
@@ -708,11 +727,13 @@ esp_err_t communicate_mqtt_publish_status(const char *mode_str)
     return ESP_OK;
 }
 
-esp_err_t communicate_mqtt_publish_telemetry(const env_sample_t *filt,
-                                             const analysis_derived_t *derived,
-                                             const battery_status_t *bat,
-                                             int8_t rssi_dbm,
-                                             const char *mode_str)
+static esp_err_t publish_telemetry_ex(const env_sample_t *filt,
+                                      const analysis_derived_t *derived,
+                                      const battery_status_t *bat,
+                                      int8_t rssi_dbm,
+                                      const char *mode_str,
+                                      bool extras, uint32_t age_s, bool backfilled,
+                                      int *out_msg_id)
 {
     if (filt == NULL || derived == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -727,7 +748,7 @@ esp_err_t communicate_mqtt_publish_telemetry(const env_sample_t *filt,
     uint8_t soc_pct = (bat != NULL && bat->valid) ? bat->soc_pct : 0;
     int bat_valid = (bat != NULL && bat->valid) ? 1 : 0;
 
-    char payload[320];
+    char payload[384];
     int len = snprintf(
         payload, sizeof(payload),
         "{\"id\":\"%s\",\"mode\":\"%s\",\"seq\":%u,\"t_s\":%lu,"
@@ -758,6 +779,15 @@ esp_err_t communicate_mqtt_publish_telemetry(const env_sample_t *filt,
     if (len <= 0 || len >= (int)sizeof(payload)) {
         return ESP_ERR_NO_MEM;
     }
+    if (extras) {
+        /* Append optional fields before the closing brace (backend ignores unknown keys) */
+        int add = snprintf(payload + len - 1, sizeof(payload) - (size_t)(len - 1),
+                           ",\"age_s\":%lu,\"bf\":%d}", (unsigned long)age_s, backfilled ? 1 : 0);
+        if (add <= 0 || (len - 1 + add) >= (int)sizeof(payload)) {
+            return ESP_ERR_NO_MEM;
+        }
+        len = len - 1 + add;
+    }
 
     /* Non-blocking enqueue prevents main loop stalls during brief Wi-Fi hiccups */
     int msg_id = esp_mqtt_client_enqueue(s_client, s_topic_telemetry, payload, len, 1, 0, true);
@@ -771,7 +801,62 @@ esp_err_t communicate_mqtt_publish_telemetry(const env_sample_t *filt,
     portENTER_CRITICAL(&s_state_mux);
     s_pub_count++;
     portEXIT_CRITICAL(&s_state_mux);
+    if (out_msg_id != NULL) {
+        *out_msg_id = msg_id;
+    }
     return ESP_OK;
+}
+
+esp_err_t communicate_mqtt_publish_telemetry(const env_sample_t *filt,
+                                             const analysis_derived_t *derived,
+                                             const battery_status_t *bat,
+                                             int8_t rssi_dbm,
+                                             const char *mode_str)
+{
+    return publish_telemetry_ex(filt, derived, bat, rssi_dbm, mode_str, false, 0, false, NULL);
+}
+
+esp_err_t communicate_mqtt_publish_logger_sample(const env_sample_t *filt,
+                                                 const analysis_derived_t *derived,
+                                                 const battery_status_t *bat,
+                                                 int8_t rssi_dbm,
+                                                 uint32_t age_s,
+                                                 bool backfilled,
+                                                 int *out_msg_id)
+{
+    return publish_telemetry_ex(filt, derived, bat, rssi_dbm, "LOGGER", true, age_s, backfilled,
+                                out_msg_id);
+}
+
+esp_err_t communicate_mqtt_wait_connected(uint32_t timeout_ms)
+{
+    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
+    while (!s_mqtt_connected) {
+        if (esp_timer_get_time() >= deadline) {
+            return ESP_ERR_TIMEOUT;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return ESP_OK;
+}
+
+esp_err_t communicate_mqtt_wait_puback(int msg_id, uint32_t timeout_ms)
+{
+    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
+    for (;;) {
+        for (int i = 0; i < PUBACK_RING_LEN; i++) {
+            if (s_acked_ids[i] == msg_id) {
+                return ESP_OK;
+            }
+        }
+        if (!s_mqtt_connected) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        if (esp_timer_get_time() >= deadline) {
+            return ESP_ERR_TIMEOUT;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
 }
 
 uint32_t communicate_mqtt_get_publish_interval_ms(void)
@@ -852,6 +937,31 @@ esp_err_t communicate_mqtt_publish_status(const char *mode_str)
 {
     (void)mode_str;
     return ESP_OK;
+}
+
+esp_err_t communicate_mqtt_publish_logger_sample(const env_sample_t *filt,
+                                                 const analysis_derived_t *derived,
+                                                 const battery_status_t *bat,
+                                                 int8_t rssi_dbm,
+                                                 uint32_t age_s,
+                                                 bool backfilled,
+                                                 int *out_msg_id)
+{
+    (void)filt; (void)derived; (void)bat; (void)rssi_dbm;
+    (void)age_s; (void)backfilled; (void)out_msg_id;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t communicate_mqtt_wait_connected(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t communicate_mqtt_wait_puback(int msg_id, uint32_t timeout_ms)
+{
+    (void)msg_id; (void)timeout_ms;
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 uint32_t communicate_mqtt_get_publish_interval_ms(void)

@@ -24,6 +24,17 @@ esp_err_t communicate_wifi_init(void);
 bool communicate_wifi_is_connected(void);
 
 /**
+ * @brief Block until Wi-Fi has an IP or timeout_ms elapses.
+ * @return ESP_OK, or ESP_ERR_TIMEOUT.
+ */
+esp_err_t communicate_wifi_wait_connected(uint32_t timeout_ms);
+
+/**
+ * @brief Stop Wi-Fi cleanly (disables auto-reconnect, disconnect, stop, deinit). Safe if not initialized.
+ */
+void communicate_wifi_deinit(void);
+
+/**
  * @brief Get current AP RSSI in dBm (returns -127 if disconnected).
  */
 int8_t communicate_wifi_get_rssi(void);
@@ -99,6 +110,31 @@ esp_err_t communicate_mqtt_publish_telemetry(const env_sample_t *filt,
                                              const battery_status_t *bat,
                                              int8_t rssi_dbm,
                                              const char *mode_str);
+
+/**
+ * @brief LOGGER uplink: same JSON schema as communicate_mqtt_publish_telemetry() plus two optional
+ *        fields: "age_s" (seconds between measurement and transmission) and "bf" (1 = back-filled
+ *        from the offline buffer, 0 = live). seq/t_s are the ORIGINAL values of the sample.
+ * @param out_msg_id receives the QoS1 msg_id to pass to communicate_mqtt_wait_puback().
+ */
+esp_err_t communicate_mqtt_publish_logger_sample(const env_sample_t *filt,
+                                                 const analysis_derived_t *derived,
+                                                 const battery_status_t *bat,
+                                                 int8_t rssi_dbm,
+                                                 uint32_t age_s,
+                                                 bool backfilled,
+                                                 int *out_msg_id);
+
+/**
+ * @brief Block until the MQTT client is connected or timeout_ms elapses. ESP_ERR_TIMEOUT on timeout.
+ */
+esp_err_t communicate_mqtt_wait_connected(uint32_t timeout_ms);
+
+/**
+ * @brief Block until PUBACK for msg_id arrives (MQTT_EVENT_PUBLISHED) or timeout_ms elapses.
+ *        Returns ESP_ERR_INVALID_STATE if the connection drops while waiting.
+ */
+esp_err_t communicate_mqtt_wait_puback(int msg_id, uint32_t timeout_ms);
 
 /**
  * @brief Publish retained online status JSON to <prefix>/<id>/status (QoS 1, retain=1).

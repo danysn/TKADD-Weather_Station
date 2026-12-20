@@ -29,3 +29,6 @@ CONFIG_LWIP_SNTP_STARTUP_DELAY=n
 
 # Default log level
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# LOGGER Wi-Fi/MQTT TLS uplink runs in app_main: extra stack headroom (default 3584 B is tight)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=4608

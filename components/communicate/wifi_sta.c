@@ -1,7 +1,9 @@
 #include <string.h>
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "freertos/event_groups.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -16,6 +18,10 @@ static bool s_connected = false;
 static char s_ip_str[16] = "0.0.0.0";
 static uint32_t s_disconnect_count = 0;
 static int s_last_disconnect_reason = -1;
+static volatile bool s_stopping = false;
+static esp_event_handler_instance_t s_wifi_evt_inst = NULL;
+static esp_event_handler_instance_t s_ip_evt_inst = NULL;
+static bool s_wifi_inited = false;
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
@@ -27,13 +33,18 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         esp_wifi_get_max_tx_power(&actual_pwr);
         ESP_LOGI(TAG, "Wi-Fi STA started (max TX=%.2f dBm, set=%s), connecting to '%s'...",
                  actual_pwr * 0.25f, esp_err_to_name(pwr_err), CONFIG_TKADD_WIFI_SSID);
-        esp_wifi_connect();
+        if (!s_stopping) {
+            esp_wifi_connect();
+        }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
         s_connected = false;
         s_disconnect_count++;
         s_last_disconnect_reason = disc ? (int)disc->reason : -1;
         snprintf(s_ip_str, sizeof(s_ip_str), "0.0.0.0");
+        if (s_stopping) {
+            return;
+        }
         ESP_LOGW(TAG, "Wi-Fi disconnected (count=%lu, reason=%d), retrying...",
                  (unsigned long)s_disconnect_count, s_last_disconnect_reason);
         esp_wifi_connect();
@@ -73,9 +84,9 @@ esp_err_t communicate_wifi_init(void)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
-        WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
+        WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, &s_wifi_evt_inst));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
-        IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, NULL));
+        IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, &s_ip_evt_inst));
 
     wifi_config_t wifi_config = {0};
     strncpy((char *)wifi_config.sta.ssid, CONFIG_TKADD_WIFI_SSID, sizeof(wifi_config.sta.ssid) - 1);
@@ -90,7 +101,47 @@ esp_err_t communicate_wifi_init(void)
     /* Disable Wi-Fi modem-sleep in DEMO mode for low-latency stable TCP/MQTT/HTTP */
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
+    s_wifi_inited = true;
     return ESP_OK;
+}
+
+esp_err_t communicate_wifi_wait_connected(uint32_t timeout_ms)
+{
+    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
+    while (!s_connected) {
+        if (esp_timer_get_time() >= deadline) {
+            return ESP_ERR_TIMEOUT;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return ESP_OK;
+}
+
+void communicate_wifi_deinit(void)
+{
+    if (!s_wifi_inited) {
+        return;
+    }
+    s_stopping = true; /* handler must not call esp_wifi_connect() any more */
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    if (s_wifi_evt_inst != NULL) {
+        esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, s_wifi_evt_inst);
+        s_wifi_evt_inst = NULL;
+    }
+    if (s_ip_evt_inst != NULL) {
+        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, s_ip_evt_inst);
+        s_ip_evt_inst = NULL;
+    }
+    esp_wifi_deinit();
+    if (s_sta_netif != NULL) {
+        esp_netif_destroy_default_wifi(s_sta_netif);
+        s_sta_netif = NULL;
+    }
+    s_connected = false;
+    s_wifi_inited = false;
+    s_stopping = false;
+    ESP_LOGI(TAG, "Wi-Fi stopped & deinitialized");
 }
 
 bool communicate_wifi_is_connected(void)

@@ -206,6 +206,71 @@ menu "TKADD Configuration"
             default "pool.ntp.org"
     endmenu
 
+    menu "LOGGER Offline Buffer & MQTT Uplink"
+        config TKADD_OFFBUF_CAPACITY
+            int "Offline buffer capacity (samples, RTC slow memory, 28 bytes each)"
+            default 48
+            range 8 128
+            help
+                Ring buffer kept in RTC memory across deep sleep (lost on power loss).
+                When full the oldest sample is overwritten and dropped_cnt is incremented.
+                48 samples = 1344 B; 128 = 3584 B (RTC slow memory on ESP32-C3 is 8 KB total).
+
+        config TKADD_LOGGER_MQTT_UPLINK
+            bool "LOGGER: upload buffered samples over Wi-Fi/MQTT"
+            depends on TKADD_MQTT_ENABLE
+            default y
+            help
+                If disabled, LOGGER only advertises over BLE (previous behaviour) and the
+                offline buffer is not used.
+
+        config TKADD_LOGGER_BATCH_N
+            int "LOGGER: samples to accumulate between Wi-Fi/MQTT uplink attempts (N)"
+            depends on TKADD_LOGGER_MQTT_UPLINK
+            default 6
+            range 1 64
+            help
+                Radio is only powered every N wakes (also used as retry spacing after a
+                failed attempt). The first wake after a reset always attempts an uplink.
+                N=6 with 600 s interval = one upload per hour.
+
+        config TKADD_LOGGER_WIFI_TIMEOUT_MS
+            int "LOGGER: Wi-Fi connect (IP) timeout (ms)"
+            depends on TKADD_LOGGER_MQTT_UPLINK
+            default 10000
+            range 3000 30000
+
+        config TKADD_LOGGER_MQTT_TIMEOUT_MS
+            int "LOGGER: MQTT connect timeout incl. SNTP + TLS handshake (ms)"
+            depends on TKADD_LOGGER_MQTT_UPLINK
+            default 20000
+            range 3000 60000
+
+        config TKADD_LOGGER_PUBACK_TIMEOUT_MS
+            int "LOGGER: QoS1 PUBACK timeout per sample (ms)"
+            depends on TKADD_LOGGER_MQTT_UPLINK
+            default 4000
+            range 500 20000
+
+        config TKADD_LOGGER_UPLINK_BUDGET_MS
+            int "LOGGER: hard cap for the whole uplink phase (ms)"
+            depends on TKADD_LOGGER_MQTT_UPLINK
+            default 40000
+            range 5000 120000
+            help
+                Wi-Fi + MQTT + all PUBACK waits must finish within this budget, otherwise
+                unsent samples stay in the buffer and the device goes to deep sleep.
+                Worst-case battery cost is roughly budget x ~100 mA per attempt.
+
+        config TKADD_LOGGER_SKIP_UPLINK_LOW_BAT
+            bool "LOGGER: skip Wi-Fi/MQTT when battery is LOW (keep buffering)"
+            depends on TKADD_LOGGER_MQTT_UPLINK && TKADD_BAT_ADC_ENABLE
+            default y
+            help
+                Avoids a TLS/Wi-Fi current burst on a nearly empty cell, except when the
+                buffer is at least 75% full (to limit data loss).
+    endmenu
+
     menu "Battery Monitor (Li-Po 1S ADC)"
         config TKADD_BAT_ADC_ENABLE
             bool "Enable Li-Po battery voltage monitoring via ADC divider"
