@@ -22,7 +22,10 @@
 #include "power_mgr.h"
 #include "communicate.h"
 #include "tkadd_ui.h"
-
+#include "st7789.h"
+#include "esp_attr.h"
+#include <string.h>
+#include <stdbool.h>
 static const char *TAG = "tkadd_main";
 
 static const char *reset_reason_str(esp_reset_reason_t reason)
@@ -74,7 +77,41 @@ static void init_analysis_defaults(void)
     ESP_ERROR_CHECK(analysis_init(&acfg));
 }
 
-#ifdef CONFIG_TKADD_MODE_LOGGER
+/* Last good value per channel. A failed sensor must NOT feed 0 into the median/EMA
+ * (it would drag the filtered value down), so the last valid reading is held instead.
+ * RTC memory so it also survives LOGGER deep-sleep cycles. */
+static RTC_DATA_ATTR struct {
+    bool t_valid, rh_valid, p_valid;
+    int16_t t_x100;
+    uint16_t rh_x100;
+    uint32_t p_pa_x10;
+} s_last_good;
+
+static void process_sample(env_sample_t *raw, bool t_ok, bool rh_ok, bool p_ok,
+                           env_sample_t *filt, analysis_derived_t *derived)
+{
+    bool missing = false;
+    if (t_ok) { s_last_good.t_x100 = raw->temp_c_x100; s_last_good.t_valid = true; }
+    else if (s_last_good.t_valid) { raw->temp_c_x100 = s_last_good.t_x100; }
+    else { missing = true; }
+    if (rh_ok) { s_last_good.rh_x100 = raw->rh_x100; s_last_good.rh_valid = true; }
+    else if (s_last_good.rh_valid) { raw->rh_x100 = s_last_good.rh_x100; }
+    else { missing = true; }
+    if (p_ok) { s_last_good.p_pa_x10 = raw->press_pa_x10; s_last_good.p_valid = true; }
+    else if (s_last_good.p_valid) { raw->press_pa_x10 = s_last_good.p_pa_x10; }
+    else { missing = true; }
+
+    if (missing) {
+        /* No history to hold yet: skip analysis so the EMA is not seeded with 0. */
+        ESP_LOGW(TAG, "Sensor error with no previous valid sample; skipping analysis");
+        *filt = *raw;
+        filt->flags |= ENV_FLAG_ERROR;
+        memset(derived, 0, sizeof(*derived));
+        return;
+    }
+    analysis_process(raw, filt, derived);
+}
+
 static void run_logger_cycle(void)
 {
     power_profile_t prof = {0};
@@ -136,7 +173,7 @@ static void run_logger_cycle(void)
 
     env_sample_t filt = {0};
     analysis_derived_t derived = {0};
-    analysis_process(&raw, &filt, &derived);
+    process_sample(&raw, aht_ok || bmp_ok, aht_ok, bmp_ok, &filt, &derived);
     prof.analysis_ms = (uint32_t)((esp_timer_get_time() - t_analysis_start) / 1000ULL);
 
     if (bat.valid) {
@@ -198,7 +235,32 @@ static void run_logger_cycle(void)
     /* Phase 4: Deep Sleep */
     power_mgr_enter_deep_sleep(CONFIG_TKADD_LOGGER_INTERVAL_S);
 }
-#endif /* CONFIG_TKADD_MODE_LOGGER */
+
+static bool select_demo_mode(void)
+{
+#if defined(CONFIG_TKADD_MODE_FORCE_DEMO)
+    ESP_LOGI(TAG, "Mode select: DEMO (forced by Kconfig TKADD_MODE_FORCE_DEMO)");
+    return true;
+#elif defined(CONFIG_TKADD_MODE_FORCE_LOGGER)
+    ESP_LOGI(TAG, "Mode select: LOGGER (forced by Kconfig TKADD_MODE_FORCE_LOGGER)");
+    return false;
+#else
+#if !defined(CONFIG_TKADD_LCD_ENABLE)
+    ESP_LOGW(TAG, "Mode select: LOGGER (AUTO but TKADD_LCD_ENABLE is off)");
+    return false;
+#else
+    if (CONFIG_TKADD_DISPLAY_DETECT_GPIO < 0) {
+        ESP_LOGW(TAG, "Mode select: LOGGER (AUTO but TKADD_DISPLAY_DETECT_GPIO=-1, detection disabled)");
+        return false;
+    }
+    bool present = st7789_display_detect(CONFIG_TKADD_DISPLAY_DETECT_GPIO);
+    ESP_LOGI(TAG, "Mode select: %s (AUTO, display_detect GPIO%d -> %s)",
+             present ? "DEMO" : "LOGGER", CONFIG_TKADD_DISPLAY_DETECT_GPIO,
+             present ? "display present (LOW)" : "no display (HIGH/unstable)");
+    return present;
+#endif
+#endif
+}
 
 void app_main(void)
 {
@@ -210,13 +272,10 @@ void app_main(void)
 
     esp_reset_reason_t rst_reason = esp_reset_reason();
     const crop_profile_t *crop = crop_profile_get_active();
+    bool demo_mode = select_demo_mode();
     ESP_LOGI(TAG, "TKADD boot OK | id=%s | mode=%s | crop=%s (%s) | reset_reason=%s (%d) | %s (%d cores, flash=%lu MB)",
              CONFIG_TKADD_DEVICE_ID,
-#ifdef CONFIG_TKADD_MODE_LOGGER
-             "LOGGER",
-#else
-             "DEMO",
-#endif
+             demo_mode ? "DEMO" : "LOGGER",
              crop->key,
              crop->name_lcd,
              reset_reason_str(rst_reason),
@@ -225,14 +284,16 @@ void app_main(void)
              chip_info.cores,
              (unsigned long)(flash_size / (1024 * 1024)));
 
-#ifdef CONFIG_TKADD_MODE_LOGGER
-    if (CONFIG_TKADD_LOGGER_USB_DEBUG_DELAY_MS > 0) {
-        vTaskDelay(pdMS_TO_TICKS(CONFIG_TKADD_LOGGER_USB_DEBUG_DELAY_MS));
+    if (!demo_mode) {
+        /* LOGGER: no SPI/ST7789 init; tkadd_ui_* are never called (and are no-ops when not ready). */
+        if (CONFIG_TKADD_LOGGER_USB_DEBUG_DELAY_MS > 0) {
+            vTaskDelay(pdMS_TO_TICKS(CONFIG_TKADD_LOGGER_USB_DEBUG_DELAY_MS));
+        }
+        power_mgr_init();
+        run_logger_cycle();
+        return;
     }
-    power_mgr_init();
-    run_logger_cycle();
-    return;
-#else
+
     temperature_sensor_handle_t tsens = NULL;
     temperature_sensor_config_t tsens_cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
     if (temperature_sensor_install(&tsens_cfg, &tsens) == ESP_OK) {
@@ -295,7 +356,9 @@ void app_main(void)
     uint16_t seq = 0;
     uint32_t i2c_err_cnt = 0;
     int64_t last_mqtt_pub_us = -1;
+    TickType_t last_wake = xTaskGetTickCount();
     while (1) {
+        int64_t cycle_start_us = esp_timer_get_time();
         if (aht_err == ESP_OK) {
             aht20_start();
         }
@@ -342,7 +405,7 @@ void app_main(void)
 
         env_sample_t filt = {0};
         analysis_derived_t derived = {0};
-        analysis_process(&raw, &filt, &derived);
+        process_sample(&raw, aht_ok || bmp_ok, aht_ok, bmp_ok, &filt, &derived);
 
         communicate_webserver_update(&filt, &derived);
         communicate_webserver_update_battery(&bat);
@@ -442,10 +505,14 @@ void app_main(void)
         }
 #endif
 
-        uint32_t wait_ms = (CONFIG_TKADD_DEMO_INTERVAL_MS > 85)
-                         ? (uint32_t)(CONFIG_TKADD_DEMO_INTERVAL_MS - 85)
-                         : 100U;
-        vTaskDelay(pdMS_TO_TICKS(wait_ms));
+        /* Fixed-rate period (no drift): LCD/sampling every DEMO_INTERVAL_MS (2000).
+         * MQTT publish is throttled separately above via publish_interval_ms. */
+        uint32_t busy_ms = (uint32_t)((esp_timer_get_time() - cycle_start_us) / 1000LL);
+        if (busy_ms >= CONFIG_TKADD_DEMO_INTERVAL_MS) {
+            ESP_LOGW(TAG, "DEMO cycle overrun: %lu ms >= %d ms",
+                     (unsigned long)busy_ms, CONFIG_TKADD_DEMO_INTERVAL_MS);
+            last_wake = xTaskGetTickCount(); /* resync: avoid catch-up burst after long Wi-Fi/MQTT block */
+        }
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(CONFIG_TKADD_DEMO_INTERVAL_MS));
     }
-#endif /* CONFIG_TKADD_MODE_LOGGER */
 }

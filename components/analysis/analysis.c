@@ -5,7 +5,9 @@
 #include "esp_attr.h"
 
 #define MEDIAN_WIN_SIZE 5
-#define PRESS_HIST_SIZE 18  /* e.g., 18 * 10 min = 3 hours */
+/* 18 samples: LOGGER (10 min/sample) = 3 h window. DEMO (2 s/sample) = only 36 s,
+ * so "3h trend" on the LCD/web is NOT a real 3-hour trend in DEMO mode (demo only). */
+#define PRESS_HIST_SIZE 18
 
 /* Retained across deep sleep in RTC memory */
 RTC_DATA_ATTR static bool     s_rtc_initialized = false;

@@ -8,15 +8,33 @@ menu "TKADD Configuration"
 
     choice TKADD_OP_MODE
         prompt "Operating Mode"
-        default TKADD_MODE_DEMO
+        default TKADD_MODE_AUTO
         help
-            Select DEMO (USB continuous + WebServer/Monitor) or LOGGER (Deep Sleep + BLE).
+            AUTO: runtime display_detect() - display attached -> DEMO, otherwise LOGGER.
+            FORCE_DEMO / FORCE_LOGGER: skip detection (manual override / fallback).
 
-        config TKADD_MODE_DEMO
-            bool "DEMO (USB continuous)"
-        config TKADD_MODE_LOGGER
-            bool "LOGGER (Deep Sleep)"
+        config TKADD_MODE_AUTO
+            bool "AUTO (runtime display_detect: display -> DEMO, none -> LOGGER)"
+        config TKADD_MODE_FORCE_DEMO
+            bool "FORCE DEMO (USB continuous)"
+        config TKADD_MODE_FORCE_LOGGER
+            bool "FORCE LOGGER (Deep Sleep)"
     endchoice
+
+    config TKADD_DISPLAY_DETECT_GPIO
+        int "Display detect GPIO (-1 = disabled -> LOGGER in AUTO mode)"
+        depends on TKADD_MODE_AUTO
+        default 5
+        range -1 21
+        help
+            GPIO sampled by display_detect() BEFORE the LCD SPI driver starts.
+            Default 5 = TKADD_LCD_CS_GPIO (D3): external 100k pull-up to 3.3V on the main
+            board + 10k pull-down to GND on the detachable ST7789 module.
+            Display attached -> ~0.3V (LOW -> DEMO); detached -> 3.3V (HIGH -> LOGGER).
+            The pin is read as input with internal pull-up/pull-down DISABLED (an internal
+            ~45k pull-up in parallel with 100k would raise the LOW level to ~0.8V).
+            If equal to TKADD_LCD_CS_GPIO, the SPI driver re-takes it as CS output in DEMO.
+            Set -1 to disable detection (AUTO falls back to LOGGER with a warning).
 
     choice TKADD_CROP_PROFILE
         prompt "Greenhouse Crop Profile (WebServer + LCD)"
@@ -64,8 +82,8 @@ menu "TKADD Configuration"
 
     menu "Sampling & Analysis"
         config TKADD_DEMO_INTERVAL_MS
-            int "DEMO mode sampling & LCD refresh interval (ms, 1000 = 1 Hz)"
-            default 1000
+            int "DEMO mode sampling & LCD refresh interval (ms, 2000 = 2 s)"
+            default 2000
             range 500 10000
 
         config TKADD_LOGGER_INTERVAL_S
@@ -146,9 +164,9 @@ menu "TKADD Configuration"
             default "tkadd"
 
         config TKADD_MQTT_PUBLISH_INTERVAL_MS
-            int "Default DEMO MQTT telemetry publish interval (ms, 2000 = 2s)"
+            int "Default DEMO MQTT telemetry publish interval (ms, independent of LCD/sample period)"
             depends on TKADD_MQTT_ENABLE
-            default 2000
+            default 10000
             range 1000 60000
 
         config TKADD_MQTT_KEEPALIVE_S

@@ -10,9 +10,59 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_st7789.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 
 static const char *TAG = "st7789";
+
+#define DETECT_SETTLE_US   5000  /* RC settle after reconfiguring pin as input */
+#define DETECT_SAMPLE_GAP_US 2000
+#define DETECT_SAMPLES     8
+
+bool st7789_display_detect(int detect_gpio)
+{
+    if (detect_gpio < 0 || !GPIO_IS_VALID_GPIO(detect_gpio)) {
+        ESP_LOGW(TAG, "display_detect: invalid GPIO %d -> treated as NO display", detect_gpio);
+        return false;
+    }
+
+    /* Plain high-Z input. Internal pull-up (~45k) would be in parallel with the
+     * external 100k pull-up and lift the 'display present' level to ~0.8 V. */
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << detect_gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    if (gpio_config(&io) != ESP_OK) {
+        ESP_LOGW(TAG, "display_detect: gpio_config(%d) failed -> NO display", detect_gpio);
+        return false;
+    }
+
+    esp_rom_delay_us(DETECT_SETTLE_US);
+
+    int low = 0;
+    for (int i = 0; i < DETECT_SAMPLES; i++) {
+        if (gpio_get_level((gpio_num_t)detect_gpio) == 0) {
+            low++;
+        }
+        if (i + 1 < DETECT_SAMPLES) {
+            esp_rom_delay_us(DETECT_SAMPLE_GAP_US);
+        }
+    }
+
+    /* Only a fully stable LOW means display attached (CS pulled to ~0.3 V). */
+    bool present = (low == DETECT_SAMPLES);
+    if (low != 0 && low != DETECT_SAMPLES) {
+        ESP_LOGW(TAG, "display_detect: unstable level on GPIO%d (%d/%d LOW) -> NO display",
+                 detect_gpio, low, DETECT_SAMPLES);
+    }
+    ESP_LOGI(TAG, "display_detect: GPIO%d LOW samples=%d/%d -> %s",
+             detect_gpio, low, DETECT_SAMPLES, present ? "DISPLAY PRESENT" : "no display");
+    return present;
+}
 
 #define LCD_HOST SPI2_HOST
 /* 240 x 24 pixels x 2B = 11,520 B (covers full-width scale=3 text line in 1 DMA transfer) */
