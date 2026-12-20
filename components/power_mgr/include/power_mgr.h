@@ -49,6 +49,12 @@ const char *power_mgr_wakeup_cause_str(esp_sleep_wakeup_cause_t cause);
 void power_mgr_log_profile(const power_profile_t *prof);
 
 /**
+ * @brief Enable deep-sleep wakeup when gpio_num is pulled LOW (e.g. LCD attached on GPIO5).
+ *        No-op if gpio_num < 0 or not a deep-sleep wakeable pin on this target.
+ */
+void power_mgr_enable_display_wakeup(int gpio_num);
+
+/**
  * @brief Configure timer wakeup and enter deep sleep for sleep_seconds.
  *        Does not return.
  */

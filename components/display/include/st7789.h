@@ -42,6 +42,15 @@ static inline uint16_t st7789_rgb565(uint8_t r, uint8_t g, uint8_t b)
  */
 bool st7789_display_detect(int detect_gpio);
 
+/**
+ * @brief Lightweight presence check safe to call while st7789_init() is active in DEMO mode.
+ *        If detect_gpio shares the SPI CS pin, briefly switches it to Hi-Z input (~3.5 ms)
+ *        when the SPI bus is idle, samples 4x, then restores the SPI CS output signal.
+ * @return true if any sample is LOW (display still attached or bouncing);
+ *         false only if all 4 samples are HIGH (display clearly detached).
+ */
+bool st7789_probe_present_idle(int detect_gpio);
+
 esp_err_t st7789_init(const st7789_config_t *cfg);
 esp_err_t st7789_deinit(void);
 

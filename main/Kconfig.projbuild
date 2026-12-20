@@ -227,12 +227,12 @@ menu "TKADD Configuration"
         config TKADD_LOGGER_BATCH_N
             int "LOGGER: samples to accumulate between Wi-Fi/MQTT uplink attempts (N)"
             depends on TKADD_LOGGER_MQTT_UPLINK
-            default 6
+            default 1
             range 1 64
             help
-                Radio is only powered every N wakes (also used as retry spacing after a
-                failed attempt). The first wake after a reset always attempts an uplink.
-                N=6 with 600 s interval = one upload per hour.
+                Radio is powered every N wakes (also retry spacing after a failed attempt).
+                1 = upload every wake (e.g. every 10 min with default 600 s interval);
+                if offline, samples stay in the RTC buffer and back-fill on the next wake.
 
         config TKADD_LOGGER_WIFI_TIMEOUT_MS
             int "LOGGER: Wi-Fi connect (IP) timeout (ms)"

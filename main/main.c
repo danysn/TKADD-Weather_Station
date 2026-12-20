@@ -427,6 +427,18 @@ static void run_logger_cycle(void)
     prof.total_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
     power_mgr_log_profile(&prof);
 
+#if defined(CONFIG_TKADD_MODE_AUTO) && defined(CONFIG_TKADD_LCD_ENABLE)
+    if (CONFIG_TKADD_DISPLAY_DETECT_GPIO >= 0) {
+        /* If LCD was plugged in while LOGGER was awake, switch to DEMO immediately */
+        if (st7789_display_detect(CONFIG_TKADD_DISPLAY_DETECT_GPIO)) {
+            ESP_LOGI(TAG, "Display attached while LOGGER active -> restarting into DEMO");
+            fflush(stdout);
+            esp_restart();
+        }
+        power_mgr_enable_display_wakeup(CONFIG_TKADD_DISPLAY_DETECT_GPIO);
+    }
+#endif
+
     /* Phase 4: Deep Sleep */
     power_mgr_enter_deep_sleep(CONFIG_TKADD_LOGGER_INTERVAL_S);
 }
@@ -551,6 +563,9 @@ void app_main(void)
     uint16_t seq = 0;
     uint32_t i2c_err_cnt = 0;
     int64_t last_mqtt_pub_us = -1;
+#if defined(CONFIG_TKADD_MODE_AUTO) && defined(CONFIG_TKADD_LCD_ENABLE)
+    uint8_t lcd_absent_streak = 0;
+#endif
     TickType_t last_wake = xTaskGetTickCount();
     while (1) {
         int64_t cycle_start_us = esp_timer_get_time();
@@ -623,6 +638,41 @@ void app_main(void)
         if (lcd_ready) {
             tkadd_ui_update(&filt, &derived, &bat, ip_buf, rssi, chip_temp_c);
         }
+
+#if defined(CONFIG_TKADD_MODE_AUTO) && defined(CONFIG_TKADD_LCD_ENABLE)
+        if (CONFIG_TKADD_DISPLAY_DETECT_GPIO >= 0) {
+            bool present = lcd_ready
+                               ? st7789_probe_present_idle(CONFIG_TKADD_DISPLAY_DETECT_GPIO)
+                               : st7789_display_detect(CONFIG_TKADD_DISPLAY_DETECT_GPIO);
+            if (!present) {
+                lcd_absent_streak++;
+                ESP_LOGW(TAG, "Display detect HIGH (%u/2) on GPIO%d",
+                         (unsigned)lcd_absent_streak, CONFIG_TKADD_DISPLAY_DETECT_GPIO);
+                if (lcd_absent_streak >= 2) {
+                    ESP_LOGW(TAG, "Display detached -> restarting into LOGGER mode");
+                    communicate_mqtt_deinit();
+                    communicate_wifi_deinit();
+                    if (lcd_ready) {
+                        st7789_deinit();
+                    }
+                    if (bat_enabled) {
+                        battery_deinit();
+                    }
+                    if (aht_err == ESP_OK) {
+                        aht20_deinit();
+                    }
+                    if (bmp_err == ESP_OK) {
+                        bmp280_deinit();
+                    }
+                    i2c_bus_deinit();
+                    fflush(stdout);
+                    esp_restart();
+                }
+            } else {
+                lcd_absent_streak = 0;
+            }
+        }
+#endif
 
 #ifdef CONFIG_TKADD_CSV_OUTPUT
         printf("%u,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,0x%02X,%.2f,%d,%lu,%lu,%lu\n",
