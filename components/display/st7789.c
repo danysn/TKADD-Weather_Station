@@ -10,9 +10,64 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_st7789.h"
+#include "driver/gpio.h"
+#include "esp_private/gpio.h"
+#include "soc/spi_periph.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 
 static const char *TAG = "st7789";
+
+#define DETECT_SETTLE_US   5000  /* RC settle after reconfiguring pin as input */
+#define DETECT_SAMPLE_GAP_US 2000
+#define DETECT_SAMPLES     8
+
+bool st7789_display_detect(int detect_gpio)
+{
+    if (detect_gpio < 0 || !GPIO_IS_VALID_GPIO(detect_gpio)) {
+        ESP_LOGW(TAG, "display_detect: invalid GPIO %d -> treated as NO display", detect_gpio);
+        return false;
+    }
+
+    /* Release any deep-sleep GPIO hold left over from ESP_SLEEP_WAKEUP_GPIO */
+    (void)gpio_hold_dis((gpio_num_t)detect_gpio);
+
+    /* Plain high-Z input. Internal pull-up (~45k) would be in parallel with the
+     * external 100k pull-up and lift the 'display present' level to ~0.8 V. */
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << detect_gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    if (gpio_config(&io) != ESP_OK) {
+        ESP_LOGW(TAG, "display_detect: gpio_config(%d) failed -> NO display", detect_gpio);
+        return false;
+    }
+
+    esp_rom_delay_us(DETECT_SETTLE_US);
+
+    int low = 0;
+    for (int i = 0; i < DETECT_SAMPLES; i++) {
+        if (gpio_get_level((gpio_num_t)detect_gpio) == 0) {
+            low++;
+        }
+        if (i + 1 < DETECT_SAMPLES) {
+            esp_rom_delay_us(DETECT_SAMPLE_GAP_US);
+        }
+    }
+
+    /* Only a fully stable LOW means display attached (CS pulled to ~0.3 V). */
+    bool present = (low == DETECT_SAMPLES);
+    if (low != 0 && low != DETECT_SAMPLES) {
+        ESP_LOGW(TAG, "display_detect: unstable level on GPIO%d (%d/%d LOW) -> NO display",
+                 detect_gpio, low, DETECT_SAMPLES);
+    }
+    ESP_LOGI(TAG, "display_detect: GPIO%d LOW samples=%d/%d -> %s",
+             detect_gpio, low, DETECT_SAMPLES, present ? "DISPLAY PRESENT" : "no display");
+    return present;
+}
 
 #define LCD_HOST SPI2_HOST
 /* 240 x 24 pixels x 2B = 11,520 B (covers full-width scale=3 text line in 1 DMA transfer) */
@@ -24,6 +79,59 @@ static esp_lcd_panel_handle_t s_panel_handle = NULL;
 static uint16_t *s_dma_buf = NULL;
 static SemaphoreHandle_t s_trans_done_sem = NULL;
 static bool s_bus_initialized = false;
+static int s_cs_gpio = -1;
+
+static void restore_spi_cs_pin(int cs_gpio)
+{
+    if (cs_gpio < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(cs_gpio)) {
+        return;
+    }
+    if (cs_gpio == spi_periph_signal[LCD_HOST].spics0_iomux_pin) {
+        gpio_iomux_output((gpio_num_t)cs_gpio, spi_periph_signal[LCD_HOST].func);
+    } else {
+        gpio_matrix_output((gpio_num_t)cs_gpio, spi_periph_signal[LCD_HOST].spics_out[0], false, false);
+        gpio_func_sel((gpio_num_t)cs_gpio, PIN_FUNC_GPIO);
+    }
+}
+
+bool st7789_probe_present_idle(int detect_gpio)
+{
+    if (detect_gpio < 0 || !GPIO_IS_VALID_GPIO(detect_gpio)) {
+        return false;
+    }
+    bool restore_cs = s_bus_initialized && (detect_gpio == s_cs_gpio);
+
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << detect_gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    if (gpio_config(&io) != ESP_OK) {
+        if (restore_cs) {
+            restore_spi_cs_pin(s_cs_gpio);
+        }
+        return true;
+    }
+
+    /* Fast Hi-Z settle while SPI CLK is idle; 4x500us probes complete in ~3 ms */
+    esp_rom_delay_us(1500);
+    int low = 0;
+    for (int i = 0; i < 4; i++) {
+        if (gpio_get_level((gpio_num_t)detect_gpio) == 0) {
+            low++;
+        }
+        if (i + 1 < 4) {
+            esp_rom_delay_us(500);
+        }
+    }
+
+    if (restore_cs) {
+        restore_spi_cs_pin(s_cs_gpio);
+    }
+    return (low > 0);
+}
 
 static bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t panel_io,
                                           esp_lcd_panel_io_event_data_t *edata,
@@ -96,6 +204,7 @@ esp_err_t st7789_init(const st7789_config_t *cfg)
         goto fail;
     }
     s_bus_initialized = true;
+    s_cs_gpio = cfg->cs_gpio;
 
     esp_lcd_panel_io_spi_config_t io_config = {
         .cs_gpio_num = cfg->cs_gpio,
@@ -157,6 +266,7 @@ esp_err_t st7789_deinit(void)
         spi_bus_free(LCD_HOST);
         s_bus_initialized = false;
     }
+    s_cs_gpio = -1;
     if (s_dma_buf != NULL) {
         heap_caps_free(s_dma_buf);
         s_dma_buf = NULL;

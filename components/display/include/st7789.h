@@ -2,6 +2,7 @@
 #define ST7789_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -30,6 +31,25 @@ static inline uint16_t st7789_rgb565(uint8_t r, uint8_t g, uint8_t b)
                             ((uint16_t)b >> 3));
     return (uint16_t)((c >> 8) | (c << 8));
 }
+
+/**
+ * @brief Detect an attached ST7789 module via the CS divider (100k pull-up on the
+ *        main board, 10k pull-down to GND on the display module).
+ *        MUST be called BEFORE st7789_init(). Configures the pin as plain INPUT with
+ *        internal pull-up/pull-down DISABLED, settles 5 ms, then samples 8x (2 ms apart).
+ * @return true only if all samples are LOW (display present -> DEMO);
+ *         false if HIGH, unstable/mixed, or detect_gpio < 0 / invalid (-> LOGGER).
+ */
+bool st7789_display_detect(int detect_gpio);
+
+/**
+ * @brief Lightweight presence check safe to call while st7789_init() is active in DEMO mode.
+ *        If detect_gpio shares the SPI CS pin, briefly switches it to Hi-Z input (~3.5 ms)
+ *        when the SPI bus is idle, samples 4x, then restores the SPI CS output signal.
+ * @return true if any sample is LOW (display still attached or bouncing);
+ *         false only if all 4 samples are HIGH (display clearly detached).
+ */
+bool st7789_probe_present_idle(int detect_gpio);
 
 esp_err_t st7789_init(const st7789_config_t *cfg);
 esp_err_t st7789_deinit(void);

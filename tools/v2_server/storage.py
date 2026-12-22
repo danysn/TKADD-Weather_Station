@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
@@ -26,7 +26,13 @@ Statement = Tuple[str, Sequence[Any]]
 
 
 def iso_now(ts: float | None = None) -> str:
-    dt = datetime.fromtimestamp(ts if ts is not None else time.time()).astimezone()
+    val = ts if ts is not None else time.time()
+    dt_utc = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=val)
+    try:
+        dt = dt_utc.astimezone()
+    except (OSError, ValueError, OverflowError):
+        # Windows cannot resolve local tz for dates near the epoch; use fixed current offset.
+        dt = dt_utc.astimezone(datetime.now().astimezone().tzinfo)
     return dt.isoformat(timespec="milliseconds")
 
 

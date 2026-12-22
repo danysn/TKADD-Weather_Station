@@ -6,6 +6,8 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "driver/gpio.h"
+#include "soc/soc_caps.h"
 
 static const char *TAG = "power_mgr";
 
@@ -66,6 +68,41 @@ void power_mgr_log_profile(const power_profile_t *prof)
              (unsigned long)prof->analysis_ms,
              (unsigned long)prof->radio_ms,
              (unsigned long)prof->total_ms);
+}
+
+void power_mgr_enable_display_wakeup(int gpio_num)
+{
+    if (gpio_num < 0 || !GPIO_IS_VALID_GPIO(gpio_num)) {
+        return;
+    }
+#if SOC_GPIO_SUPPORT_HP_PERIPH_PD_SLEEP_WAKEUP
+    if ((BIT64(gpio_num) & SOC_GPIO_HP_PERIPH_PD_SLEEP_WAKEABLE_MASK) == 0) {
+        ESP_LOGW(TAG, "GPIO%d cannot wake from deep sleep; skipping display wakeup", gpio_num);
+        return;
+    }
+#ifdef CONFIG_ESP_SLEEP_GPIO_ENABLE_INTERNAL_RESISTORS
+    ESP_LOGW(TAG, "ESP_SLEEP_GPIO_ENABLE_INTERNAL_RESISTORS=y may lift GPIO%d LOW level (~0.8V); disable it in menuconfig",
+             gpio_num);
+#endif
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << gpio_num,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io);
+    esp_err_t err = esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(
+        1ULL << gpio_num, ESP_GPIO_WAKEUP_GPIO_LOW);
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Deep-sleep GPIO wakeup armed on GPIO%d (LOW = display attached)", gpio_num);
+    } else {
+        ESP_LOGW(TAG, "Deep-sleep GPIO wakeup arm failed on GPIO%d: %s",
+                 gpio_num, esp_err_to_name(err));
+    }
+#else
+    ESP_LOGW(TAG, "Target does not support HP-periph-PD GPIO deep-sleep wakeup");
+#endif
 }
 
 void power_mgr_enter_deep_sleep(uint32_t sleep_seconds)

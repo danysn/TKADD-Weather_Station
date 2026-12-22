@@ -29,3 +29,9 @@ CONFIG_LWIP_SNTP_STARTUP_DELAY=n
 
 # Default log level
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# LOGGER Wi-Fi/MQTT TLS uplink runs in app_main: extra stack headroom (default 3584 B is tight)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=4608
+
+# GPIO5 display-detect uses external 100k/10k divider (~0.3V LOW); internal ~45k pull-up would lift it to ~0.8V
+CONFIG_ESP_SLEEP_GPIO_ENABLE_INTERNAL_RESISTORS=n
